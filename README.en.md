@@ -10,7 +10,7 @@ Filmed on macOS with made-up numbers.
 
 ## Install
 
-Download from [GitHub Releases](https://github.com/Jay1023CN/QuotaGlass/releases/latest).
+Download [Windows v0.6.10](https://github.com/Jay1023CN/QuotaGlass/releases/tag/v0.6.10) or [macOS v0.6.9](https://github.com/Jay1023CN/QuotaGlass/releases/tag/v0.6.9). The separate Gemini dial and personal themes are Windows-only.
 
 - **macOS 14+ (Apple silicon):** move `QuotaGlass.app` to Applications and open it. It is not notarized, so the first time allow it under System Settings → Privacy & Security. It needs Node.js 20 or later. To build it yourself, run `./macos/build.sh`.
 - **Windows 10/11 (x64):** run `QuotaGlass-Windows-x64.exe`. It needs neither Node.js nor .NET. To build it, run `cargo build --locked --release --bin QuotaGlass` in `windows/`.
@@ -28,6 +28,8 @@ Each provider has one dial. The outer ring is the seven-day window, the inner on
 - **Escape** undoes whatever you are dragging.
 - **Right-click** for the background (purple, blue, orange or deep blue, and whether opening a dial changes it), glass, size, refresh, updates and opening at login.
 
+**Personal themes (Windows)** — Right-click → 配色方案 for seven presets. Customize each dial’s color, change the size and color of the numbers, or select 桌面只显示圆环和数字 for a transparent background. Use 配色方案 → 保存当前外观到 to save up to three themes. Select a saved theme to restore it without moving, resizing or rearranging the card.
+
 When something changes, the menu bar or tray icon says what happened and why. A weekly reset gets confetti. On some days the rings dress up, and on any day you can shake the card.
 
 ![Christmas, Spring Festival, Halloween and Valentine's Day](docs/festivals.webp)
@@ -38,7 +40,13 @@ When something changes, the menu bar or tray icon says what happened and why. A 
 - **Claude Code** uses its desktop cache and status line. Run `node src/connect-claude.mjs` on Mac or use the Windows tray menu to connect an unused status line.
 - **Antigravity** shows the newest valid desktop, CLI or cached reading on one dial. The desktop app alone is enough. To connect the CLI status line, run `node src/connect-claude.mjs --antigravity` on Mac or `QuotaGlass-Windows-x64.exe --connect-antigravity` on Windows.
 
-All three can read an existing `~/.usage/quota_snapshot.json`. Old readings dim and expired windows disappear. Quota refresh starts no provider tools. The only quota request goes to the running Antigravity app on `127.0.0.1`, on every refresh, including one you ask for. The app itself may contact Google. About every five minutes QuotaGlass also reads three third-party reset announcement pages, [codex-resets.com](https://codex-resets.com/), [claude-reset.com](https://claude-reset.com/) and [antigravity-resets.com](https://antigravity-resets.com/), only to remind you; `QUOTAGLASS_DISABLE_RESET_FEED=1` turns that off. GitHub software updates run separately. QuotaGlass collects no telemetry.
+Codex, Claude Code and Antigravity can read an existing `~/.usage/quota_snapshot.json`. Old readings dim and expired windows disappear. Quota refresh starts no provider CLI. The only direct quota request goes to the running Antigravity app on `127.0.0.1`, on every refresh, including one you ask for. The app itself may contact Google. About every five minutes QuotaGlass also reads three third-party reset announcement pages, [codex-resets.com](https://codex-resets.com/), [claude-reset.com](https://claude-reset.com/) and [antigravity-resets.com](https://antigravity-resets.com/), only to remind you; `QUOTAGLASS_DISABLE_RESET_FEED=1` turns that off. GitHub software updates run separately. QuotaGlass collects no telemetry.
+
+### Gemini (Windows only)
+
+Gemini has its own 5-hour and 7-day dial, separate from Antigravity’s Gemini models. Keep the Chinese-language Gemini desktop app running from `%LOCALAPPDATA%\Google\Gemini\`. QuotaGlass uses PowerShell and Windows UI Automation to read both cycles from 用量周期. A browser tab or CLI won’t work.
+
+For the most reliable reading, open 设置 → 用量限额 in Gemini, then choose 刷新额度 (F5) in QuotaGlass. At startup or on manual refresh, QuotaGlass may open that page from an idle chat and try to return. It skips navigation if it detects a draft, attachment or reply in progress, or can’t find a link back. Timer and wake-up refreshes reuse unexpired readings with their original timestamps.
 
 ## Development
 

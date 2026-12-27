@@ -8,7 +8,7 @@
 
 ## 下载
 
-到 [Releases](https://github.com/Jay1023CN/QuotaGlass/releases/latest) 下载最新版。
+下载 [Windows v0.6.10](https://github.com/Jay1023CN/QuotaGlass/releases/tag/v0.6.10) 或 [Mac v0.6.9](https://github.com/Jay1023CN/QuotaGlass/releases/tag/v0.6.9)。Gemini 独立表盘和个人主题仅限 Windows。
 
 | | 文件 | 需要 |
 |---|---|---|
@@ -44,7 +44,7 @@
 
 ![紫色背景和深蓝背景](docs/backgrounds.webp)
 
-Windows 上是同一张卡片：
+**个人主题（仅 Windows）**：右键打开“配色方案”，可选 7 套预设。也可以单独调整各家表盘的颜色、更改数字字号和颜色，或勾选“桌面只显示圆环和数字”让背景透明。在“配色方案 → 保存当前外观到”里最多保存 3 套个人主题。点选已保存的主题即可恢复，卡片位置、大小和排列不变。
 
 ![Windows 上展开明细的卡片](docs/windows.webp)
 
@@ -67,7 +67,13 @@ Windows 上是同一张卡片：
 
 Antigravity 只用桌面版就够了。想接入 CLI 状态栏，Mac 上运行 `node src/connect-claude.mjs --antigravity`，Windows 上运行 `QuotaGlass-Windows-x64.exe --connect-antigravity`。桌面版开着时，每次刷新都会问它，包括右键“刷新额度”。
 
-三家也都能读取已有的 `~/.usage/quota_snapshot.json`。旧读数变暗，到期后隐藏。Codex 最多读取 12 个近期日志，每个最多读取末尾 512 KiB。
+Codex、Claude Code 和 Antigravity 都能读取已有的 `~/.usage/quota_snapshot.json`。旧读数变暗，到期后隐藏。Codex 最多读取 12 个近期日志，每个最多读取末尾 512 KiB。
+
+### Gemini（仅 Windows）
+
+Gemini 的 5 小时和 7 天额度共用一个独立表盘，与 Antigravity 里的 Gemini 模型分开。请保持安装在 `%LOCALAPPDATA%\Google\Gemini\` 下的中文版 Gemini 桌面客户端运行。QuotaGlass 通过 PowerShell 和 Windows UI 自动化读取“用量周期”中的两项数据，浏览器和 CLI 不适用。
+
+最稳妥的做法是先在 Gemini 打开“设置 → 用量限额”，再在 QuotaGlass 点“刷新额度”（F5）。启动或手动刷新时，QuotaGlass 也可能从空闲的聊天页打开用量页，再尝试返回。检测到草稿、附件、正在生成回复或找不到返回链接时，会跳过自动跳转。定时刷新和唤醒只沿用未过期的读数，保留原读取时间。
 
 ## 隐私
 
