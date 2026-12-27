@@ -186,7 +186,7 @@ impl Reading {
             lines.push(note("官方重置券", countdown(t, now) + "到期"));
         }
         // The lines above already say these.
-        const SAID: [&str; 6] = ["low", "empty", "scheduled", "card-announced", "card-expiring", "public-card-expiring"];
+        const SAID: [&str; 7] = ["low", "empty", "depleting", "scheduled", "card-announced", "card-expiring", "public-card-expiring"];
         if let Some(event) = event.filter(|e| !SAID.contains(&e.kind.as_str())) {
             lines.push(note(event_title(event, now), ago(event.at, now)));
         }
@@ -266,7 +266,11 @@ pub(crate) fn readings_for(state: Option<&State>, now: f64, hidden_when_full: &s
                     &missing
                 }
             };
-            Reading::new(p, event, now)
+            let mut reading = Reading::new(p, event, now);
+            if let Some(alternative) = state.and_then(|s| crate::advice::suggestion(p, &s.providers, omit, now)) {
+                reading.notes.push(note(format!("额度紧张，可考虑 {}", nickname(alternative)), ""));
+            }
+            reading
         })
         .collect()
 }
@@ -307,6 +311,7 @@ pub fn event_title(e: &Event, now: f64) -> String {
         "scheduled" => format!("{name} 预计 {}重置", countdown(e.reset_at.unwrap_or(now), now)),
         "schedule-missed" => "预告的重置还没到账".into(),
         "schedule-cancelled" => "重置预告取消了".into(),
+        "depleting" => format!("{name} 预计提前用完"),
         "low" => format!("{name} 只剩 {}", percent(e.left.unwrap_or(0.0))),
         "empty" => format!("{name} {}额度用完了", e.duration_minutes.map(duration_name).unwrap_or_default()),
         "card-expiring" => format!("{name} 重置券快到期了"),
@@ -334,6 +339,7 @@ pub fn event_line(e: &Event, now: f64) -> String {
         "scheduled" => format!("{name} 预计 {}重置", time(e.reset_at)),
         "schedule-missed" => format!("{name} 预告的重置还没到"),
         "schedule-cancelled" => format!("{name} 的重置预告取消了"),
+        "depleting" => format!("{name} 预计提前用完，约 {}", time(e.runs_out_at)),
         "low" => match e.runs_out_at {
             Some(t) => format!("{name} 只剩 {}，约 {}用完", percent(e.left.unwrap_or(0.0)), countdown(t, now)),
             None if e.reset_at.is_none() => format!("{name} 只剩 {}", percent(e.left.unwrap_or(0.0))),

@@ -339,7 +339,7 @@ final class LightView: NSView {
             fill(depth, [(NSColor(hex: 0x3A57E8), 0.16), (NSColor(hex: 0x2A2FA8), 0.3)], at: [0, 1])
             fill(rim, [(.paper, 0.6), (.paper, 0.16), (.paper, 0.1), (.paper, 0.3)], at: [0, 0.35, 0.7, 1])
         } else {
-            fill(depth, [(NSColor(hex: 0x3450D8), 0.4), (NSColor(hex: 0x1B1F70), 0.6)], at: [0, 1])
+            fill(depth, [(NSColor(hex: 0x263A8D), 0.79), (NSColor(hex: 0x111E4D), 0.85)], at: [0, 1])
             fill(rim, [(.paper, 0.7), (.paper, 0.1), (.paper, 0.04), (.paper, 0.36)], at: [0, 0.3, 0.75, 1])
         }
         for (id, light) in lights { Self.shine(light, Tint.of(id).color(0), strength: strength) }

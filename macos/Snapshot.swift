@@ -4,6 +4,8 @@ struct Plan: Decodable {
     let state: String
     let eta: Double?
     let budgetToday: Double?
+    var deadline: Double?
+    var confidence: String?
 }
 
 struct Quota: Decodable, Identifiable {
@@ -34,6 +36,8 @@ struct BankPlan: Decodable {
     let advice: String?
 }
 
+struct Suggestion: Decodable { let provider: String; let validUntil: Double }
+
 struct Provider: Decodable, Identifiable {
     let id: String
     let name: String
@@ -43,6 +47,7 @@ struct Provider: Decodable, Identifiable {
     var publicCard: PublicCard?
     /// When an official post says the next reset comes. Shown, never budgeted.
     var scheduledReset: Double?
+    var suggestion: Suggestion?
 }
 
 struct PublicCard: Decodable { let expiresAt: Double? }
@@ -79,12 +84,22 @@ struct QuotaEvent: Decodable, Identifiable {
         case "scheduled": return "\(name) 预计 \(countdown(resetAt ?? now, now: now))重置"
         case "schedule-missed": return "预告的重置还没到账"
         case "schedule-cancelled": return "重置预告取消了"
+        case "depleting": return "\(name) 预计提前用完"
         case "low": return "\(name) 只剩 \(percent(left ?? 0))"
         case "empty": return "\(name) \(durationMinutes.map(durationName) ?? "")额度用完了"
         case "card-expiring": return "\(name) 重置券快到期了"
         case "public-card-expiring": return "\(name) 官方重置券快到期了"
         default: return (to ?? 0) >= 95 ? "额度提前重置了" : "额度变多了"
         }
+    }
+
+    /// Keep the capsule for meaningful changes; smaller corrections remain in detail.
+    var isMajorNotice: Bool {
+        if ["natural", "early", "announced", "card", "card-likely"].contains(kind) {
+            return (to ?? 0) >= 95 || (to ?? 0) - (from ?? 0) >= 20
+        }
+        return ["low", "empty", "depleting", "card-expiring", "card-added", "card-announced",
+                "announcement", "scheduled", "schedule-missed", "schedule-cancelled"].contains(kind)
     }
 
     /// The allowance came back, which is worth a cheer. A five-hour window on schedule never gets an event.
@@ -106,6 +121,8 @@ struct QuotaEvent: Decodable, Identifiable {
         case "scheduled": return "\(name) 预计 \(countdown(resetAt ?? now, now: now))重置"
         case "schedule-missed": return "\(name) 预告的重置还没到"
         case "schedule-cancelled": return "\(name) 的重置预告取消了"
+        case "depleting":
+            return "\(name) 预计提前用完" + (runsOutAt.map { "，约 \(countdown($0, now: now))" } ?? "")
         case "low":
             return "\(name) 只剩 \(percent(left ?? 0))" + (runsOutAt.map { "，约 \(countdown($0, now: now))用完" } ?? "")
         case "empty":
@@ -125,6 +142,35 @@ struct Snapshot: Decodable {
     let resetSignal: ResetSignal?
     /// Only in the state files used for looking at the app.
     var failure: String?
+
+    /// A queued low warning must still be true when the capsule finally opens.
+    func currentNotice(_ event: QuotaEvent, now: Double) -> Bool {
+        guard event.isMajorNotice, event.at <= now, event.at > now - 6 * 3600000 else { return false }
+        let provider = providers.first { $0.id == event.provider && $0.status == "live" }
+        let fresh = provider?.windows.filter { window in
+            guard let observed = window.observedAt else { return false }
+            return observed <= now && now - observed < 15 * 60000 && window.resetAt > now &&
+                   (0...100).contains(window.remaining)
+        } ?? []
+        switch event.kind {
+        case "low", "empty", "depleting":
+            return fresh.contains { w in
+                guard w.durationMinutes == event.durationMinutes else { return false }
+                switch event.kind {
+                case "low": return w.remaining > 0 && w.remaining <= 15
+                case "empty": return w.remaining == 0
+                default:
+                    guard let plan = w.plan, let eta = plan.eta else { return false }
+                    return w.remaining > 15 && plan.state == "depleting" && plan.confidence == "medium" &&
+                           plan.deadline == w.resetAt && eta > now && eta < w.resetAt
+                }
+            }
+        case "card-expiring":
+            guard let bank = provider?.bankPlan, let expires = bank.expiresAt else { return false }
+            return !fresh.isEmpty && bank.count > 0 && expires == event.expiresAt && expires > now
+        default: return true
+        }
+    }
 
     static var directory: URL? {
         // A widget runs in a sandbox, where its default home is the container.
@@ -325,8 +371,13 @@ struct Reading: Identifiable {
         if let expiry = provider.publicCard?.expiresAt, expiry > now {
             lines.append(.note("官方重置券", countdown(expiry, now: now) + "到期"))
         }
+        if let suggestion = provider.suggestion, suggestion.validUntil > now,
+           provider.status == "live",
+           let alternative = ["codex": "Codex", "claude": "Claude", "antigravity": "Anti"][suggestion.provider] {
+            lines.append(.note("额度紧张，可考虑 " + alternative, ""))
+        }
         // Lines above already say these.
-        if let event, !["low", "empty", "scheduled", "card-announced", "card-expiring", "public-card-expiring"].contains(event.kind) {
+        if let event, !["low", "empty", "depleting", "scheduled", "card-announced", "card-expiring", "public-card-expiring"].contains(event.kind) {
             lines.append(.note(event.title(now: now), ago(event.at, now: now)))
         }
         self.windows = windows

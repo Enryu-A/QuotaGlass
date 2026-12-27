@@ -1,4 +1,5 @@
 import { HOUR, epochMs } from './core.mjs';
+import { freshQuota, quotaRisk, depleting } from './advice.mjs';
 
 const DAY = 24 * HOUR;
 
@@ -93,6 +94,12 @@ export function detectEvents({ providers, announcements, baseline, events = [], 
     const add = (kind, extra = {}) => found.push({ id: `${p.id}:${kind}:${now}`, provider: p.id, kind, at: now, ...extra });
     const main = longest(p.windows);
     const live = p.status === 'live';
+    const lastRisk = w => {
+      const before = old?.windows?.[w.id];
+      // A new cycle clears the warning latch; provider reset timestamps can round by a minute.
+      if (!before || before.resetAt<=now || (w.resetAt>before.resetAt+120000 && w.remaining>=before.remaining+5)) return 0;
+      return before.risk ?? (before.remaining===0?3:before.remaining<=15?2:0);
+    };
     const count = live && p.banked ? p.banked.availableCount : null;
 
     // Deadlines are rounded, and a reading may fall just before one.
@@ -138,24 +145,30 @@ export function detectEvents({ providers, announcements, baseline, events = [], 
       }
 
       if (live) {
-        const crossed = (x, limit) => x.remaining <= limit && old.windows[x.id]?.remaining > limit;
-        const empty = longest(p.windows.filter(x => crossed(x, 0)));
-        const low = longest(p.windows.filter(x => x.remaining > 0 && crossed(x, 10)));
-        const x = empty ?? low;
-        if (x) add(empty ? 'empty' : 'low', { durationMinutes: x.durationMinutes, left: x.remaining, resetAt: x.resetAt, runsOutAt: x.plan?.eta < x.resetAt ? x.plan.eta : null });
+        const risks = p.windows.filter(x => old.windows[x.id] && quotaRisk(x,now)>lastRisk(x));
+        const highest=Math.max(0,...risks.map(x=>quotaRisk(x,now)));
+        const x=longest(risks.filter(x=>quotaRisk(x,now)===highest));
+        if (x) add(highest===3?'empty':highest===2?'low':'depleting', {
+          durationMinutes:x.durationMinutes,left:x.remaining,resetAt:x.resetAt,
+          runsOutAt:depleting(x,now)?x.plan.eta:null
+        });
       }
     }
 
-    // One reminder in the last half day of a credit, whether the account holds it or it was only announced.
-    const held = p.bankPlan?.expiresAt ?? null;
-    const expiresAt = held ?? (card && current.usedCard !== card.id ? card.expiresAt : null);
+    // Only account-confirmed, fresh held credit expires proactively. Public news remains in detail.
+    const held = live && p.bankPlan?.count>0 && p.windows.some(w=>freshQuota(w,now)) ? p.bankPlan.expiresAt : null;
+    const expiresAt = held;
     if (expiresAt > now && expiresAt - now <= DAY / 2 && current.remindedOf !== expiresAt) {
-      add(held ? 'card-expiring' : 'public-card-expiring', { expiresAt });
+      add('card-expiring', { expiresAt });
       current.remindedOf = expiresAt;
     }
 
     if (live) {
-      for (const x of p.windows) current.windows[x.id] = { remaining: x.remaining, resetAt: x.resetAt, budget: budgetOf(x) };
+      for (const x of p.windows) {
+        if (freshQuota(x,now)) {
+          current.windows[x.id] = { remaining:x.remaining,resetAt:x.resetAt,budget:budgetOf(x),risk:Math.max(lastRisk(x),quotaRisk(x,now)) };
+        }
+      }
       if (count !== null) current.cards = count;
     }
     if (latest) current.seen = latest.id;

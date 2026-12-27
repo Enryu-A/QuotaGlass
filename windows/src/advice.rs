@@ -1,0 +1,105 @@
+//! Quota-only advice; rules match src/advice.mjs, never imply model equivalence.
+use crate::{plan::Quota, resets::{Event,Provider}, when::MINUTE};
+
+pub fn fresh(w: &Quota, now: f64) -> bool {
+    w.observed_at.is_finite() && w.observed_at <= now && now-w.observed_at < 15.0*MINUTE &&
+    w.reset_at.is_finite() && w.reset_at > now && (0.0..=100.0).contains(&w.remaining)
+}
+
+pub fn depleting(w: &Quota, now: f64, trusted_only: bool) -> bool {
+    !w.reset_unknown && w.plan.as_ref().is_some_and(|p|
+        p.state == "depleting" && (!trusted_only || p.confidence.as_deref() == Some("medium")) &&
+        p.deadline == w.reset_at && p.eta.is_some_and(|eta| eta > w.observed_at && (!trusted_only || eta > now) && eta < w.reset_at))
+}
+
+pub fn risk(w: &Quota, now: f64) -> u8 {
+    if !fresh(w,now) { 0 } else if w.remaining == 0.0 { 3 } else if w.remaining <= 15.0 { 2 }
+    else if depleting(w,now,true) { 1 } else { 0 }
+}
+
+pub fn suggestion<'a>(current: &Provider, providers: &'a [Provider], omit: &str, now: f64) -> Option<&'a str> {
+    if current.status != "live" || !current.windows.iter().any(|w| !w.reset_unknown && risk(w,now)>0) { return None; }
+    let score=|p: &Provider| p.windows.iter().map(|w| w.remaining).fold(100.0,f64::min);
+    providers.iter().filter(|p|
+        p.id != current.id && p.id != omit && p.status=="live" && !p.windows.is_empty() &&
+        p.windows.iter().all(|w| fresh(w,now) && !w.reset_unknown && w.remaining >= 40.0 && !depleting(w,now,false)))
+        .max_by(|a,b| score(a).total_cmp(&score(b)).then_with(|| b.id.cmp(&a.id)))
+        .map(|p| p.id.as_str())
+}
+
+pub fn major_notice(e: &Event)->bool {
+    match e.kind.as_str() {
+        "natural"|"early"|"announced"|"card"|"card-likely" =>
+            e.to.unwrap_or(0.0)>=95.0 || e.to.unwrap_or(0.0)-e.from.unwrap_or(0.0)>=20.0,
+        "low"|"empty"|"depleting"|"card-expiring"|"card-added"|"card-announced"|
+        "announcement"|"scheduled"|"schedule-missed"|"schedule-cancelled" => true,
+        _=>false,
+    }
+}
+
+// Revalidate deferred notices against the current data; a reset while waiting cancels old low warnings.
+pub fn current_notice(e: &Event, providers: &[Provider], now: f64) -> bool {
+    if !(now-6.0*60.0*MINUTE < e.at && e.at <= now) || !major_notice(e) { return false; }
+    let p = providers.iter().find(|p| p.id==e.provider && p.status=="live");
+    match e.kind.as_str() {
+        "low" | "empty" | "depleting" => p.is_some_and(|p| p.windows.iter().any(|w| {
+            w.duration_minutes==e.duration_minutes && fresh(w,now) && match e.kind.as_str() {
+                "low"=>w.remaining>0.0 && w.remaining<=15.0,
+                "empty"=>w.remaining==0.0,
+                _=>depleting(w,now,true) && w.remaining>15.0,
+            }
+        })),
+        "card-expiring"=>p.is_some_and(|p| p.windows.iter().any(|w| fresh(w,now)) &&
+            p.bank_plan.as_ref().is_some_and(|b| b.count>0 && b.expires_at==e.expires_at && b.expires_at.is_some_and(|t| t>now))),
+        _=>true,
+    }
+}
+
+pub fn quiet(hour: u32, muted: bool) -> bool { muted || !(8..23).contains(&hour) }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::plan::{Quota,Plan};
+    const NOW:f64=1_798_122_000_000.0;
+    fn window(left:f64)->Quota { Quota::new("w".into(),"7d",Some(100.0-left),Some(NOW+3600000.0),Some(10080),NOW).unwrap() }
+    fn provider(id:&str, vals:&[f64])->Provider { Provider {id:id.into(), status:"live".into(),windows:vals.iter().copied().map(window).collect(),..Default::default()} }
+    #[test]
+    fn alternatives_use_only_all_fresh_visible_windows_and_minimum() {
+        let source=provider("codex",&[15.0]);
+        let mut other=[provider("claude",&[90.0,40.0]),provider("antigravity",&[80.0,50.0]),provider("gemini",&[100.0,39.0])];
+        assert_eq!(suggestion(&source,&other,"",NOW),Some("antigravity"));
+        assert_eq!(suggestion(&source,&other,"antigravity",NOW),Some("claude"));
+        other[1].windows[1].observed_at-=15.0*MINUTE;
+        other[0].windows[0].reset_unknown=true;
+        assert_eq!(suggestion(&source,&other,"",NOW),None);
+    }
+    #[test]
+    fn trusted_predictions_require_current_cycle_and_are_not_cost() {
+        let mut w=window(65.0);
+        w.plan=Some(Plan { state:"depleting".into(),deadline:w.reset_at,eta:Some(NOW+1800000.0),confidence:Some("low".into()),budget_today:None });
+        assert_eq!(risk(&w,NOW),0);
+        w.plan.as_mut().unwrap().confidence=Some("medium".into());
+        assert_eq!(risk(&w,NOW),1);
+        w.plan.as_mut().unwrap().deadline+=120000.0;
+        assert_eq!(risk(&w,NOW),0);
+        assert_eq!(risk(&window(0.0),NOW),3);
+    }
+    #[test]
+    fn pending_warning_is_revalidated_when_displayed() {
+        let event=Event {kind:"low".into(), provider:"codex".into(), at:NOW, duration_minutes:Some(10080),..Default::default()};
+        assert!(current_notice(&event,&[provider("codex",&[14.0])],NOW));
+        assert!(!current_notice(&event,&[provider("codex",&[100.0])],NOW));
+        assert!(!current_notice(&event,&[provider("codex",&[14.0])],NOW+15.0*MINUTE));
+        let e=Event {kind:"early".into(),from:Some(60.0),to:Some(70.0),..Default::default()};
+        assert!(!major_notice(&e));
+        assert!(major_notice(&Event {to:Some(95.0),..e}));
+    }
+    #[test]
+    fn quiet_is_local_and_does_not_change_quotas() {
+        for (hour, expected) in [(7,true),(8,false),(22,false),(23,true),(0,true)] {
+            assert_eq!(quiet(hour,false),expected);
+            assert!(quiet(hour,true));
+        }
+    }
+}

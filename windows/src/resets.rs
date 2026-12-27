@@ -1,5 +1,6 @@
 //! Public reset announcements, and why an allowance changed. The rules match `src/resets.mjs`.
 
+use crate::advice::{fresh, risk, depleting};
 use crate::plan::{epoch_ms, BankPlan, Banked, Quota, Schedule};
 use crate::when::{DAY, HOUR, MINUTE};
 use serde::{Deserialize, Deserializer, Serialize};
@@ -75,6 +76,7 @@ pub struct Reading {
     pub remaining: f64,
     pub reset_at: f64,
     pub budget: Option<f64>,
+    pub risk: Option<u8>,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
@@ -208,6 +210,11 @@ pub fn detect_events(
         let scheduled = promise.and_then(|s| s.as_ref()).map(|s| s.at);
         let live = p.status == "live";
         let count = p.banked.as_ref().filter(|_| live).map(|b| b.count);
+        let last_risk = |w: &Quota| -> u8 {
+            let Some(before) = old.and_then(|b| b.windows.get(&w.id)) else { return 0 };
+            if before.reset_at<=now || (w.reset_at>before.reset_at+120000.0 && w.remaining>=before.remaining+5.0) { return 0; }
+            before.risk.unwrap_or(if before.remaining==0.0 {3} else if before.remaining<=15.0 {2} else {0})
+        };
         let event = |kind: &str| Event {
             id: format!("{}:{kind}:{now}", p.id),
             provider: p.id.clone(),
@@ -289,37 +296,32 @@ pub fn detect_events(
                     }
                 }
 
-                let crossed = |w: &&Quota, limit: f64| {
-                    live && w.remaining <= limit && old.windows.get(&w.id).is_some_and(|before| before.remaining > limit)
-                };
-                let empty = longest(p.windows.iter().filter(|w| crossed(w, 0.0)));
-                let low = longest(p.windows.iter().filter(|w| w.remaining > 0.0 && crossed(w, 10.0)));
-                if let Some(w) = empty.or(low) {
+                let crossed = |w: &&Quota| live && old.windows.contains_key(&w.id) && risk(w,now)>last_risk(w);
+                let highest = p.windows.iter().filter(crossed).map(|w| risk(w,now)).max().unwrap_or(0);
+                if let Some(w) = longest(p.windows.iter().filter(crossed).filter(|w| risk(w,now)==highest)) {
+                    let kind=match highest {3=>"empty",2=>"low",_=>"depleting"};
                     found.push(Event {
-                        duration_minutes: w.duration_minutes,
-                        left: Some(w.remaining),
-                        reset_at: w.known_reset(),
-                        runs_out_at: w.runs_out_at(),
-                        ..event(if empty.is_some() { "empty" } else { "low" })
+                        duration_minutes:w.duration_minutes, left:Some(w.remaining), reset_at:w.known_reset(),
+                        runs_out_at:if depleting(w,now,true) {w.runs_out_at()} else {None},
+                        ..event(kind)
                     });
                 }
             }
         }
 
-        // One reminder in the last half day of a credit, whether the account holds it or it was only announced.
-        let held = p.bank_plan.as_ref().and_then(|b| b.expires_at);
-        let public = card.filter(|c| current.used_card.as_ref() != Some(&c.id)).and_then(|c| c.expires_at);
-        let expires_at = held.or(public).filter(|t| *t > now && *t - now <= DAY / 2.0);
+        // Only a held credit, confirmed by fresh account data; public news remains in detail.
+        let held = p.bank_plan.as_ref().filter(|b| b.count>0 && live && p.windows.iter().any(|w| fresh(w,now))).and_then(|b| b.expires_at);
+        let expires_at = held.filter(|t| *t > now && *t - now <= DAY / 2.0);
         if expires_at.is_some() && current.reminded_of != expires_at {
-            found.push(Event { expires_at, ..event(if held.is_some() { "card-expiring" } else { "public-card-expiring" }) });
+            found.push(Event { expires_at, ..event("card-expiring") });
             current.reminded_of = expires_at;
         }
 
         if live {
-            for w in &p.windows {
+            for w in p.windows.iter().filter(|w| fresh(w,now)) {
                 current.windows.insert(
                     w.id.clone(),
-                    Reading { remaining: w.remaining, reset_at: w.reset_at, budget: w.budget() },
+                    Reading { remaining: w.remaining, reset_at: w.reset_at, budget: w.budget(), risk: Some(last_risk(w).max(risk(w,now))) },
                 );
             }
             current.cards = count.or(current.cards);

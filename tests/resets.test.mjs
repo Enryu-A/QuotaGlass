@@ -4,9 +4,9 @@ import { HOUR } from '../src/core.mjs';
 import { parseAnnouncement, detectEvents } from '../src/resets.mjs';
 
 const now = Date.parse('2026-12-24T09:00:00Z');
-const w = (id, minutes, remaining, resetIn, budgetToday = 1) => ({ id, durationMinutes: minutes, remaining, resetAt: now + resetIn * HOUR, plan: { budgetToday } });
+const w = (id, minutes, remaining, resetIn, budgetToday = 1) => ({ id, durationMinutes: minutes, remaining, observedAt: now, resetAt: now + resetIn * HOUR, plan: { budgetToday } });
 const provider = (id, windows, extra) => ({ id, status: 'live', windows, ...extra });
-const start = (p, announcements = {}) => detectEvents({ providers: [p], announcements, now: now - HOUR });
+const start = (p, announcements = {}) => detectEvents({ providers: [{...p,windows:p.windows.map(w=>({...w,observedAt:now-HOUR}))}], announcements, now: now - HOUR });
 const kinds = (p, before, options = {}) => detectEvents({ providers: [p], announcements: {}, ...before, ...options, now }).events.map(e => e.kind);
 const post = (id, type, hoursAgo, extra) => ({ latest: { id, type, at: now - hoursAgo * HOUR, ...extra }, card: null });
 
@@ -46,7 +46,7 @@ test('an announcement alone is not a reset and is reported once', () => {
 });
 
 test('running low, running out and an expiring credit are each said once', () => {
-  const at = remaining => provider('codex', [w('7d', 10080, remaining, 50)], { bankPlan: { expiresAt: now + 6 * HOUR }, banked: { availableCount: 1 } });
+  const at = remaining => provider('codex', [w('7d', 10080, remaining, 50)], { bankPlan: { count: 1, expiresAt: now + 6 * HOUR }, banked: { availableCount: 1 } });
   const first = detectEvents({ providers: [at(9)], announcements: {}, ...start(provider('codex', [w('7d', 10080, 20, 50)])), now });
   assert.deepEqual(first.events.map(e => e.kind), ['low', 'card-expiring']);
   assert.deepEqual(detectEvents({ providers: [at(0)], announcements: {}, ...first, now }).events.map(e => e.kind), ['low', 'card-expiring', 'empty']);

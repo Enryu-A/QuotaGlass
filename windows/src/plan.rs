@@ -11,6 +11,8 @@ pub struct Plan {
     pub deadline: f64,
     pub eta: Option<f64>,
     pub budget_today: Option<f64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub confidence: Option<String>,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -103,7 +105,7 @@ pub fn epoch_ms(value: &Value) -> Option<f64> {
 }
 
 fn plan(state: &str, deadline: f64, eta: Option<f64>, budget: Option<f64>) -> Plan {
-    Plan { state: state.into(), deadline, eta, budget_today: budget }
+    Plan { state: state.into(), deadline, eta, budget_today: budget, confidence: None }
 }
 
 /// Only the account's own balance and reset time decide the budget. Announcements and credits never do.
@@ -155,7 +157,7 @@ pub fn forecast(window: &Quota, history: &[Quota], now: f64) -> Plan {
         return plan("measuring", deadline, None, Some(budget));
     }
     let eta = observed + left / (used / span) * HOUR;
-    plan(if eta < deadline { "depleting" } else { "lasts-to-reset" }, deadline, Some(eta), Some(budget))
+    Plan { confidence: Some(if reliable { "medium" } else { "low" }.into()), ..plan(if eta < deadline { "depleting" } else { "lasts-to-reset" }, deadline, Some(eta), Some(budget)) }
 }
 
 /// The quarter hour a reading belongs to.

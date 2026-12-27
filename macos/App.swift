@@ -262,6 +262,7 @@ func statusImage(_ readings: [Reading]) -> NSImage {
 final class StatusIcon: NSObject {
     private struct Notice {
         let text: NSAttributedString, provider: String
+        var quotaEvent: QuotaEvent?
         /// How much the item gains next to its icon.
         var width: Double { (text.size().width + 12).rounded(.up) }
     }
@@ -276,6 +277,7 @@ final class StatusIcon: NSObject {
     private var closing: Timer?
     /// Something is being dragged, so the capsule waits its turn.
     var isBusy: () -> Bool = { false }
+    var allowsQuotaNotice: (QuotaEvent) -> Bool = { _ in true }
     private static let holdTime = 6.0, iconSize = 22.0
 
     /// The provider an open capsule is about.
@@ -302,12 +304,14 @@ final class StatusIcon: NSObject {
         if showing == nil { item.button?.image = icon } else { render() }
     }
 
-    func say(_ text: String, about provider: String) {
+    func say(_ text: String, about provider: String, quotaEvent: QuotaEvent? = nil) {
         waiting.append(Notice(text: NSAttributedString(string: text, attributes: [
             .font: NSFont.menuBarFont(ofSize: 0), .foregroundColor: NSColor.black,
-        ]), provider: provider))
+        ]), provider: provider, quotaEvent: quotaEvent))
         next()
     }
+
+    func discardQuotaNotices() { waiting.removeAll { $0.quotaEvent != nil } }
 
     func close() {
         waiting = []
@@ -315,7 +319,9 @@ final class StatusIcon: NSObject {
     }
 
     private func next(attempt: Int = 0) {
-        guard showing == nil, let notice = waiting.first else { return }
+        guard showing == nil else { return }
+        waiting.removeAll { notice in notice.quotaEvent.map { !allowsQuotaNotice($0) } ?? false }
+        guard let notice = waiting.first else { return }
         guard !isBusy() else {
             DispatchQueue.main.asyncAfter(deadline: .now() + 0.3) { [weak self] in self?.next() }
             return
@@ -424,6 +430,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         icon.item.button?.action = #selector(statusClicked)
         icon.item.button?.sendAction(on: [.leftMouseDown, .rightMouseDown])
 
+        icon.allowsQuotaNotice = { [weak self] event in
+            guard let self else { return false }
+            return model.still || (allowsQuotaNotice() &&
+                model.snapshot?.currentNotice(event, now: Date().timeIntervalSince1970 * 1000) == true)
+        }
         icon.isBusy = { [weak self] in self?.popup?.view.isPulling == true || self?.desktop?.view.isPulling == true }
         model.onLook = { [weak self] in
             for panel in [self?.popup, self?.desktop] { panel?.view.rearrange() }
@@ -493,7 +504,21 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         lastEvent = newest
         if !model.demo { defaults.set(newest, forKey: "lastEvent") }
         let now = Date().timeIntervalSince1970 * 1000
-        for event in news { icon.say(event.notice(now: now), about: event.provider) }
+        guard allowsQuotaNotice() else { return }
+        for event in news where model.still || (event.isMajorNotice && event.at > now - 6 * 3600000) {
+            icon.say(event.notice(now: now), about: event.provider, quotaEvent: event)
+        }
+    }
+
+    private func allowsQuotaNotice() -> Bool {
+        if model.still { return true }
+        let hour = Calendar.current.component(.hour, from: Date())
+        return !defaults.bool(forKey: "muteQuotaReminders") && hour >= 8 && hour < 23
+    }
+
+    @objc private func toggleQuotaReminders() {
+        defaults.set(!defaults.bool(forKey: "muteQuotaReminders"), forKey: "muteQuotaReminders")
+        if defaults.bool(forKey: "muteQuotaReminders") { icon.discardQuotaNotices() }
     }
 
     // MARK: Menu bar panel
@@ -703,6 +728,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         menu.addItem(.separator())
         add("放在桌面上", #selector(toggleDesktop), on: model.onDesktop)
         add("保持在其他窗口前面", #selector(toggleFloating), on: floating, enabled: model.onDesktop)
+        add("静音额度提醒（23–8 点自动静音）", #selector(toggleQuotaReminders), on: defaults.bool(forKey: "muteQuotaReminders"))
         add("登录时打开", #selector(toggleLogin), on: SMAppService.mainApp.status == .enabled, enabled: !model.demo)
         menu.addItem(.separator())
         let newsMenu = NSMenu()

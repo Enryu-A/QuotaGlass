@@ -26,7 +26,7 @@ fn forecasts_and_credit_advice() {
         let (window, history): (Quota, Vec<Quota>) = (read(&case["window"]), read(&case["history"]));
         let now = case["now"].as_f64().unwrap();
         let (got, want): (Plan, Plan) = (forecast(&window, &history, now), read(&case["plan"]));
-        assert_eq!((&got.state, got.deadline), (&want.state, want.deadline), "case {i}");
+        assert_eq!((&got.state, got.deadline, &got.confidence), (&want.state, want.deadline, &want.confidence), "case {i}");
         for (a, b) in [(got.eta, want.eta), (got.budget_today, want.budget_today)] {
             assert!(a.is_some() == b.is_some() && (a.unwrap_or(0.0) - b.unwrap_or(0.0)).abs() < 1e-3, "case {i}: {got:?} {want:?}");
         }
