@@ -10,7 +10,7 @@ use crate::refresh::{demo, state_file, State};
 use crate::sources::{self, claude_connected, claude_settings, connect_claude, data_dir, read_json, write_json, Connected};
 use crate::system::{self, wide, Screen};
 use crate::updates::{self, Answer, Update};
-use crate::view::{event_line, reasons_to_cheer, shown, summary, Reading};
+use crate::view::{event_line, reasons_to_cheer, shown, summary, Reading, PROVIDERS};
 use crate::when::{self, local, HOUR, MINUTE};
 use serde::{Deserialize, Serialize};
 use std::cell::RefCell;
@@ -82,6 +82,8 @@ static MAIN: AtomicPtr<core::ffi::c_void> = AtomicPtr::new(null_mut());
 static TASKBAR_CREATED: AtomicU32 = AtomicU32::new(0);
 
 const THEME_SLOTS: usize = 3;
+const FIRST_HIDDEN: u32 = 96;
+const LAST_HIDDEN: u32 = FIRST_HIDDEN + PROVIDERS.len() as u32 - 1;
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -120,6 +122,7 @@ struct Settings {
     look: RefCell<Arrangement>,
     /// Also show providers that were never connected.
     show_all: bool,
+    hidden_when_full: Option<String>,
     rings_only: bool,
     text_style: TextStyle,
     ring_colors: HashMap<String, usize>,
@@ -132,6 +135,10 @@ struct Settings {
 }
 
 impl Settings {
+    fn hidden_when_full(&self) -> &str {
+        self.hidden_when_full.as_deref().filter(|id| PROVIDERS.contains(id)).unwrap_or("claude")
+    }
+
     fn appearance(&self) -> PersonalTheme {
         PersonalTheme {
             background: self.background,
@@ -176,6 +183,7 @@ mod theme_tests {
         assert!(s.personal_themes.iter().all(Option::is_none));
         assert!(s.rings_only);
         assert_eq!(s.ring_colors["codex"], 4);
+        assert_eq!(s.hidden_when_full(), "claude");
     }
 
     #[test]
@@ -310,11 +318,6 @@ pub fn create_window(extra: WINDOW_EX_STYLE, title: *const u16) -> HWND {
     }
 }
 
-fn current_readings(state: Option<&State>, show_all: bool) -> Vec<Reading> {
-    let all = crate::view::readings(state, when::now());
-    if show_all { all } else { shown(all) }
-}
-
 fn corner(rect: RECT) -> POINT {
     POINT { x: (rect.left + rect.right) / 2, y: (rect.top + rect.bottom) / 2 }
 }
@@ -444,12 +447,28 @@ impl App {
         }
     }
 
-    fn reload(&mut self) {
-        self.readings = current_readings(self.state.as_ref(), self.settings.show_all);
+    fn update_readings(&mut self) {
+        let all = crate::view::readings_for(self.state.as_ref(), when::now(), self.settings.hidden_when_full());
+        let before = content!(self).shown();
+        let old = std::mem::replace(&mut self.readings, if self.settings.show_all { all } else { shown(all) });
         if ![&self.popup, &self.pinned].into_iter().flatten().any(Panel::is_held) {
             self.settings.look.borrow_mut().follow(|p| self.left(p));
         }
-        self.update_icon(NIM_MODIFY);
+        let after = content!(self).shown();
+        if before != after {
+            for panel in [&mut self.popup, &mut self.pinned].into_iter().flatten() {
+                panel.remap(&old, &self.readings, &before, &after);
+            }
+        }
+        // A window can expire between refreshes and bring a different provider onto the card.
+        let changed = before != after || old.iter().map(|r| r.headline).ne(self.readings.iter().map(|r| r.headline));
+        if changed && !self.icon.is_null() {
+            self.update_icon(NIM_MODIFY);
+        }
+    }
+
+    fn reload(&mut self) {
+        self.update_readings();
         match &mut self.pinned {
             // Opening may have turned it to grow the other way.
             Some(p) if p.is_open() && !p.is_held() => {
@@ -576,7 +595,7 @@ impl App {
         self.capsule = None;
         self.popup = None;
         system::wait_for_screen();
-        self.readings = current_readings(self.state.as_ref(), self.settings.show_all);
+        self.update_readings();
 
         let zoom = self.settings.zoom();
         let points = if provider.is_some() { content!(self).open_width() } else { content!(self).width() };
@@ -954,7 +973,7 @@ impl App {
                 self.show_capsule();
             }
             MINUTES => {
-                self.readings = current_readings(self.state.as_ref(), self.settings.show_all);
+                self.update_readings();
                 let festival = self.festival();
                 if let Some(p) = self.panel(window) {
                     p.wear(festival);
@@ -1330,6 +1349,11 @@ impl App {
                 self.save();
                 self.reload();
             }
+            FIRST_HIDDEN..=LAST_HIDDEN => {
+                self.settings.hidden_when_full = Some(PROVIDERS[(command - FIRST_HIDDEN) as usize].into());
+                self.save();
+                self.reload();
+            }
             14 => self.check_for_update(true),
             15 => self.open_letter(About::Notes),
             16 => {
@@ -1421,17 +1445,93 @@ impl App {
 mod desktop_tests {
     use super::*;
 
-    #[test]
-    fn show_desktop_keeps_the_card_above_the_wallpaper_until_another_app_takes_focus() {
-        // Use hidden windows so this test never changes the user's foreground window.
-        let window = || unsafe {
+    // Keep the user's foreground window while exercising the real drawing path.
+    fn hidden_window() -> HWND {
+        let window = unsafe {
             CreateWindowExW(WS_EX_TOOLWINDOW, w!("STATIC"), null(), WS_POPUP, 0, 0, 0, 0,
                 null_mut(), null_mut(), null_mut(), null())
         };
-        let (card, other) = (window(), window());
-        assert!(!card.is_null() && !other.is_null());
+        assert!(!window.is_null());
+        window
+    }
+
+    #[test]
+    fn hiding_placeholders_keeps_the_open_provider() {
         let mut app = App::new(null_mut(), Options { demo: true, ..Default::default() });
-        app.readings = current_readings(app.state.as_ref(), true);
+        app.state.as_mut().unwrap().providers.retain(|p| p.id == "antigravity");
+        app.settings.show_all = true;
+        app.update_readings();
+        let card = hidden_window();
+        let screen = system::screen_at(POINT::default());
+        let mut panel = Panel::new(card, true, Anchor::default(), &screen, 1.0, &content!(app));
+        panel.toggle(2, &content!(app));
+        panel.focus = Some(2);
+        app.pinned = Some(panel);
+        app.command(13, card);
+        assert_eq!(app.readings.len(), 1);
+        let panel = app.pinned.as_mut().unwrap();
+        assert!(panel.is_open());
+        assert_eq!(panel.focus, Some(0));
+        panel.toggle(0, &content!(app));
+        assert!(!panel.is_open());
+        // The closing animation still draws the old detail.
+        app.command(13, card);
+        app.command(13, card);
+        assert!(!app.pinned.as_ref().unwrap().is_open());
+    }
+
+    #[test]
+    fn focus_follows_the_provider_when_the_large_dial_changes() {
+        let mut app = App::new(null_mut(), Options { demo: true, layout: Some(Layout::Hero), ..Default::default() });
+        app.state.as_mut().unwrap().providers[2].windows[0].remaining = 15.0;
+        app.update_readings();
+        let screen = system::screen_at(POINT::default());
+        let mut panel = Panel::new(hidden_window(), false, Anchor::default(), &screen, 1.0, &content!(app));
+        assert_eq!(content!(app).shown()[0], "antigravity");
+        panel.toggle(0, &content!(app));
+        panel.focus = Some(0);
+        app.popup = Some(panel);
+        app.state.as_mut().unwrap().providers[0].windows[0].remaining = 5.0;
+        app.update_readings();
+        let panel = app.popup.as_mut().unwrap();
+        assert_eq!(panel.focus, Some(1));
+        assert!(panel.is_open());
+        panel.toggle(1, &content!(app));
+        assert!(!panel.is_open());
+    }
+
+    #[test]
+    fn changing_the_hidden_dial_closes_only_its_own_detail() {
+        let mut app = App::new(null_mut(), Options { demo: true, ..Default::default() });
+        let state = app.state.as_mut().unwrap();
+        let windows = state.providers[0].windows.clone();
+        state.providers.push(sources::provider("gemini", "live", windows));
+        app.update_readings();
+        let card = hidden_window();
+        let screen = system::screen_at(POINT::default());
+        let mut panel = Panel::new(card, false, Anchor::default(), &screen, 1.0, &content!(app));
+        panel.toggle(1, &content!(app));
+        panel.focus = Some(1);
+        app.popup = Some(panel);
+        app.command(FIRST_HIDDEN, card); // Hide Codex. Antigravity stays in the middle.
+        assert!(app.popup.as_ref().unwrap().is_open());
+        assert_eq!(app.readings[0].id, "claude");
+        app.command(FIRST_HIDDEN + 2, card); // Hide Antigravity with its detail still open.
+        let panel = app.popup.as_ref().unwrap();
+        assert!(!panel.is_open());
+        assert_eq!(panel.focus, None);
+        let saved: Settings = serde_json::from_slice(&serde_json::to_vec(&app.settings).unwrap()).unwrap();
+        assert_eq!(saved.hidden_when_full(), "antigravity");
+        app.state.as_mut().unwrap().providers.retain(|p| p.id != "codex");
+        app.update_readings();
+        assert!(app.readings.iter().any(|r| r.id == "antigravity"));
+    }
+
+    #[test]
+    fn show_desktop_keeps_the_card_above_the_wallpaper_until_another_app_takes_focus() {
+        let (card, other) = (hidden_window(), hidden_window());
+        let mut app = App::new(null_mut(), Options { demo: true, ..Default::default() });
+        app.update_readings();
         let screen = system::screen_at(POINT::default());
         app.pinned = Some(Panel::new(card, true, Anchor::default(), &screen, 1.0, &content!(app)));
         app.is_raised = true;
@@ -1474,7 +1574,7 @@ fn settings_file() -> PathBuf {
 fn show_menu(owner: HWND) {
     // Keep the menu's provider IDs stable even if a refresh completes while it is open.
     let Some(dials) = with_app(|app| {
-        let mut all = crate::view::readings(app.state.as_ref(), when::now());
+        let mut all = crate::view::readings_for(app.state.as_ref(), when::now(), app.settings.hidden_when_full());
         app.settings.look.borrow().sort(&mut all, |r| &r.id);
         all.into_iter().map(|r| {
             let color = app.settings.ring_colors.get(&r.id).copied().unwrap_or_default();
@@ -1525,6 +1625,13 @@ fn show_menu(owner: HWND) {
             AppendMenuW(parent, MF_POPUP, part as usize, wide(name).as_ptr());
             part
         };
+        let hidden = with_app(|app| {
+            if crate::view::missing_dial(app.state.as_ref(), when::now()).is_some() { return None }
+            PROVIDERS.iter().position(|id| *id == app.settings.hidden_when_full())
+        }).flatten();
+        if let Some(i) = hidden {
+            choices(menu, "四家同时连接时隐藏", FIRST_HIDDEN as usize, &PROVIDERS.map(crate::view::short_name), Some(i));
+        }
         let themes = choices(menu, "配色方案", 80, &THEMES.map(|t| t.name), active_theme);
         let slots = with_app(|app| {
             let current = app.settings.appearance();
@@ -1758,8 +1865,7 @@ pub fn run(options: Options) {
             repair_claude(&me);
         }
         with_app(|app| {
-            app.readings = current_readings(app.state.as_ref(), app.settings.show_all);
-            app.settings.look.borrow_mut().follow(|p| app.left(p));
+            app.update_readings();
             app.update_icon(NIM_ADD);
             if app.options.updated {
                 // The old version is only thrown away once this one has run for a moment.

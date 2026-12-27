@@ -78,7 +78,7 @@ pub struct Reading {
     pub notes: Vec<Line>,
 }
 
-fn short_name(id: &str) -> &'static str {
+pub(crate) fn short_name(id: &str) -> &'static str {
     match id {
         "codex" => "Codex",
         "claude" => "Claude",
@@ -237,16 +237,24 @@ pub fn shown(mut readings: Vec<Reading>) -> Vec<Reading> {
     readings
 }
 
+pub(crate) const PROVIDERS: [&str; 4] = ["codex", "claude", "antigravity", "gemini"];
+
+/// Keep the original three placeholders at first. A provider with an open window always takes priority.
+pub(crate) fn missing_dial(state: Option<&State>, now: f64) -> Option<&'static str> {
+    PROVIDERS.into_iter().rev().find(|id| {
+        !state.is_some_and(|s| s.providers.iter().any(|p| p.id == *id && p.windows.iter().any(|w| w.reset_at > now)))
+    })
+}
+
 pub fn readings(state: Option<&State>, now: f64) -> Vec<Reading> {
-    // Keep the two Google products separate in the three-slot layout.
-    let has = |id: &str| state.is_some_and(|s| s.providers.iter().any(|p| p.id == id && p.windows.iter().any(|w| w.reset_at > now)));
-    let slots = match (has("gemini"), has("antigravity")) {
-        (true, true) => ["codex", "antigravity", "gemini"],
-        (true, false) => ["codex", "claude", "gemini"],
-        _ => ["codex", "claude", "antigravity"],
-    };
-    slots
+    readings_for(state, now, "claude")
+}
+
+pub(crate) fn readings_for(state: Option<&State>, now: f64, hidden_when_full: &str) -> Vec<Reading> {
+    let omit = missing_dial(state, now).unwrap_or(hidden_when_full);
+    PROVIDERS
         .into_iter()
+        .filter(|id| *id != omit)
         .map(|id| {
             let found = state.and_then(|s| s.providers.iter().find(|p| p.id == id));
             let event = state.and_then(|s| s.events.iter().rev().find(|e| e.provider == id));
@@ -349,4 +357,35 @@ pub fn reasons_to_cheer(events: &[Event], cheered: impl Fn(&str) -> f64) -> Vec<
         found.push(e);
     }
     found
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn available_providers_take_priority_over_placeholders() {
+        let now = 1_798_170_000_000.0;
+        for mask in 0..16 {
+            let mut state = State::default();
+            let mut active = Vec::new();
+            for (i, id) in PROVIDERS.into_iter().enumerate() {
+                let open = mask & (1 << i) != 0;
+                if open { active.push(id) }
+                let end = if open { now + MINUTE } else { now };
+                let q = Quota::new(id.into(), "7d", Some(20.0), Some(end), Some(10080), now).unwrap();
+                state.providers.push(provider(id, "stale", vec![q]));
+            }
+            for hidden in PROVIDERS {
+                let all = readings_for(Some(&state), now, hidden);
+                let slots: Vec<_> = all.iter().map(|r| r.id.as_str()).collect();
+                assert_eq!(slots.len(), 3);
+                match active.len() {
+                    0 => assert_eq!(slots, &PROVIDERS[..3]),
+                    4 => assert!(!slots.contains(&hidden)),
+                    _ => assert!(active.iter().all(|id| slots.contains(id)), "{active:?} -> {slots:?}"),
+                }
+            }
+        }
+    }
 }

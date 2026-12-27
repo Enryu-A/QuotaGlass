@@ -338,7 +338,7 @@ impl Content<'_> {
     }
 
     /// The providers shown, in the order they are laid out.
-    fn shown(&self) -> Vec<String> {
+    pub(crate) fn shown(&self) -> Vec<String> {
         let mut shown: Vec<String> = self.readings.iter().map(|r| r.id.clone()).collect();
         self.look.borrow().sort(&mut shown, |p| p);
         shown
@@ -395,6 +395,18 @@ impl Panel {
 
     pub fn is_open(&self) -> bool {
         self.is_open
+    }
+
+    /// Detail indexes the readings. Keyboard focus and clicks follow the dials in display order.
+    pub fn remap(&mut self, old: &[Reading], new: &[Reading], before: &[String], after: &[String]) {
+        self.detail = self.detail.and_then(|i| old.get(i)).and_then(|r| new.iter().position(|n| n.id == r.id));
+        if self.detail.is_none() { self.is_open = false }
+        let moved = |i| before.get(i).and_then(|id| after.iter().position(|p| p == id));
+        self.focus = self.focus.and_then(moved);
+        if let Some(c) = &mut self.carry { c.words = c.words.and_then(moved) }
+        self.hovered = None;
+        self.cheers.retain(|c| after.contains(&c.provider));
+        self.move_on();
     }
 
     /// Look at new readings: a ring that just ran low swells once.
