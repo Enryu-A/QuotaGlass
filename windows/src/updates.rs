@@ -58,20 +58,77 @@ pub fn newest(releases: &[u8], installed: &str) -> Answer {
     }
 }
 
-/// The same from GitHub's pages: the address the newest release has, and the list of its files, where each name is
-/// followed by the file's digest.
-pub fn newest_on_pages(address: &str, files: &str, installed: &str) -> Answer {
-    let found = || {
-        let tag = address.split_once("/releases/tag/")?.1;
-        let version = tag.strip_prefix('v')?;
-        let is_newer = numbers(version)? > numbers(installed)?;
-        let digest = files.split_once(ASSET)?.1.split_once("sha256:")?.1.get(..64)?;
-        let update = Update {
-            version: version.to_owned(), tag: tag.to_owned(), digest: digest.to_lowercase(), notes: "- 改了什么，见全部日志".into(),
-        };
-        digest.bytes().all(|b| b.is_ascii_hexdigit()).then_some(if is_newer { Answer::Found(update) } else { Answer::Current })
+/// The same from GitHub's pages. Match an exact asset link and complete digest in its own row.
+enum PageAsset { Missing, Invalid, Found(Answer) }
+
+fn page_asset(address: &str, files: &str, installed: &str) -> PageAsset {
+    let Some(tag) = address.strip_prefix(&format!("https://github.com/{REPOSITORY}/releases/tag/")) else { return PageAsset::Invalid; };
+    let Some(version) = tag.strip_prefix('v') else { return PageAsset::Invalid; };
+    let (Some(version_numbers), Some(installed_numbers)) = (numbers(version), numbers(installed)) else { return PageAsset::Invalid; };
+    let href = format!("href=\"/{REPOSITORY}/releases/download/{tag}/{ASSET}\"");
+    // Reject a response that is not an asset listing, rather than mistaking an error page for a Mac-only release.
+    if !files.contains("<li") || !files.contains("</li>") { return PageAsset::Invalid; }
+    let mut rows = files.split("<li").skip(1)
+        .filter(|row| row.contains(&href));
+    let Some(row) = rows.next() else {
+        let download = format!("href=\"/{REPOSITORY}/releases/download/{tag}/");
+        let archive = format!("href=\"/{REPOSITORY}/archive/refs/tags/{tag}.");
+        return if files.contains(&href) || !(files.contains(&download) || files.contains(&archive)) {
+            PageAsset::Invalid
+        } else { PageAsset::Missing };
     };
-    found().unwrap_or(Answer::Failed)
+    if rows.next().is_some() { return PageAsset::Invalid; }
+    let Some((row, _)) = row.split_once("</li>") else { return PageAsset::Invalid; };
+    if !row.contains(&href) { return PageAsset::Invalid; }
+    let mut digests = row.match_indices(">sha256:");
+    let Some((offset, _)) = digests.next() else { return PageAsset::Invalid; };
+    if digests.next().is_some() { return PageAsset::Invalid; }
+    let Some((digest, _)) = row[offset+8..].split_once('<') else { return PageAsset::Invalid; };
+    if digest.len() != 64 || !digest.bytes().all(|b| b.is_ascii_hexdigit()) { return PageAsset::Invalid; }
+    let update = Update {
+        version: version.to_owned(), tag: tag.to_owned(), digest: digest.to_lowercase(), notes: "- 改了什么，见全部日志".into(),
+    };
+    PageAsset::Found(if version_numbers > installed_numbers { Answer::Found(update) } else { Answer::Current })
+}
+
+pub fn newest_on_pages(address: &str, files: &str, installed: &str) -> Answer {
+    match page_asset(address, files, installed) {
+        PageAsset::Found(answer) => answer,
+        _ => Answer::Failed,
+    }
+}
+
+/// The global latest release can lack a Windows asset (e.g. a Mac-only release).
+/// Only actual release sections count, not sidebar links or tags mentioned in notes.
+fn recent_tags(list: &str) -> Vec<&str> {
+    let mut tags: Vec<_> = list.split("<section id=\"release-").skip(1).filter_map(|section| {
+        let (tag, body) = section.split_once('"')?;
+        let body = body.split_once("</section>")?.0;
+        let href = format!("href=\"/{REPOSITORY}/releases/tag/{tag}\"");
+        if !body.contains(&href) || body.split('>').any(|text|
+            text.split_once('<').is_some_and(|(text, _)| matches!(text.trim(), "Pre-release" | "Draft"))) {
+            return None;
+        }
+        Some((numbers(tag.strip_prefix('v')?)?, tag))
+    }).collect();
+    tags.sort_unstable_by(|a, b| b.0.cmp(&a.0));
+    tags.dedup();
+    tags.into_iter().map(|(_, tag)| tag).collect()
+}
+
+fn newest_listed_on_pages(list: &str, installed: &str, skip_tag: Option<&str>,
+                          mut files_for: impl FnMut(&str) -> Option<String>) -> Answer {
+    for tag in recent_tags(list) {
+        if Some(tag) == skip_tag { continue; }
+        let Some(files) = files_for(tag) else { return Answer::Failed; };
+        let address = format!("https://github.com/{REPOSITORY}/releases/tag/{tag}");
+        match page_asset(&address, &files, installed) {
+            PageAsset::Missing => continue,
+            PageAsset::Invalid => return Answer::Failed,
+            PageAsset::Found(answer) => return answer,
+        }
+    }
+    Answer::Failed
 }
 
 /// What changed, as a heading and a text each, leaving out what is only about the Mac.
@@ -168,11 +225,24 @@ mod swap {
     /// The API answers only 60 times an hour for everyone behind one address, which a shared proxy uses up.
     /// The pages have no such limit.
     fn ask_pages() -> Option<Answer> {
-        let address = address_of("github.com", &format!("/{REPOSITORY}/releases/latest"))?;
-        let tag = address.split_once("/releases/tag/")?.1;
-        numbers(tag.strip_prefix('v')?)?;
-        let files = fetch("github.com", &format!("/{REPOSITORY}/releases/expanded_assets/{tag}"))?;
-        Some(newest_on_pages(&address, &String::from_utf8_lossy(&files), &installed()))
+        let address = address_of("github.com", &format!("/{REPOSITORY}/releases/latest"));
+        let latest_tag = address.as_deref().and_then(|address|
+            address.strip_prefix(&format!("https://github.com/{REPOSITORY}/releases/tag/")))
+            .filter(|tag| tag.strip_prefix('v').and_then(numbers).is_some());
+        let files_for = |tag: &str| fetch("github.com", &format!("/{REPOSITORY}/releases/expanded_assets/{tag}"))
+            .map(|files| String::from_utf8_lossy(&files).into_owned());
+        let installed = installed();
+        let mut checked = None;
+        if let (Some(tag), Some(address)) = (latest_tag, address.as_deref()) {
+            let files = files_for(tag)?;
+            match page_asset(address, &files, &installed) {
+                PageAsset::Missing => checked = Some(tag),
+                PageAsset::Invalid => return Some(Answer::Failed),
+                PageAsset::Found(answer) => return Some(answer),
+            }
+        }
+        let list = fetch("github.com", &format!("/{REPOSITORY}/releases"))?;
+        Some(newest_listed_on_pages(&String::from_utf8_lossy(&list), &installed, checked, files_for))
     }
 
     pub fn download() -> Result<()> {
@@ -296,10 +366,14 @@ mod tests {
         assert_eq!(newest(b"{\"message\":\"Not Found\"}", "0.6.0"), Answer::Failed);
     }
 
+    fn row(tag: &str, asset: &str, digest: &str) -> String {
+        format!("<li class=\"Box-row\"><a href=\"/{REPOSITORY}/releases/download/{tag}/{asset}\"><span>{asset}</span></a><span>sha256:{digest}</span></li>")
+    }
+
     #[test]
     fn finds_the_newest_release_on_the_pages() {
         let (mac, windows) = ("a".repeat(64), "B".repeat(64));
-        let files = format!("<a>QuotaGlass-macOS-arm64.zip</a> sha256:{mac} <a>{ASSET}</a> <span>{ASSET}</span> sha256:{windows}</span>");
+        let files = row("v0.10.0", "QuotaGlass-macOS-arm64.zip", &mac) + &row("v0.10.0", ASSET, &windows);
         let at = |tag: &str| format!("https://github.com/{REPOSITORY}/releases/tag/{tag}");
         let Answer::Found(update) = newest_on_pages(&at("v0.10.0"), &files, "0.9.0") else { panic!("nothing found") };
         assert_eq!((update.version, update.tag, update.digest), ("0.10.0".into(), "v0.10.0".into(), "b".repeat(64)));
@@ -307,6 +381,55 @@ mod tests {
         assert_eq!(newest_on_pages(&at("windows-v0.12.0"), &files, "0.9.0"), Answer::Failed);
         assert_eq!(newest_on_pages(&at("v0.10.0"), &files[..100], "0.9.0"), Answer::Failed);
         assert_eq!(newest_on_pages("https://github.com/login", &files, "0.9.0"), Answer::Failed);
+        for digest in ["", "bad", &"b".repeat(65), &"z".repeat(64)] {
+            let invalid = row("v0.10.0", ASSET, digest) + &row("v0.10.0", "another.exe", &mac);
+            assert_eq!(newest_on_pages(&at("v0.10.0"), &invalid, "0.9.0"), Answer::Failed);
+        }
+        let missing = format!("<li><a href=\"/{REPOSITORY}/releases/download/v0.10.0/{ASSET}\">{ASSET}</a></li>") +
+            &row("v0.10.0", "another.exe", &mac);
+        assert_eq!(newest_on_pages(&at("v0.10.0"), &missing, "0.9.0"), Answer::Failed);
+        let wrong = row("v0.10.0", &format!("{ASSET}.sig"), &mac);
+        assert_eq!(newest_on_pages(&at("v0.10.0"), &wrong, "0.9.0"), Answer::Failed);
+    }
+
+    #[test]
+    fn pages_fallback_finds_latest_compatible_stable_release_without_api() {
+        let release = |tag: &str, badge: &str| format!("<section id=\"release-{tag}\"><a href=\"/{REPOSITORY}/releases/tag/{tag}\">Release</a><span class=\"Label\">{badge}</span></section>");
+        let list = [
+            release("v0.9.0", "Latest"), release("v0.10.0", ""), release("v0.11.0", ""),
+            release("v0.12.0", "  Draft\n"), release("v0.13.0", "\n Pre-release "),
+            release("v0.14.0-rc1", ""), "<section id=\"release-v99.0.0\"></section>".into(),
+        ].concat();
+        let mut seen = vec![];
+        let answer = newest_listed_on_pages(&list, "0.9.0", Some("v0.11.0"), |tag| {
+            seen.push(tag.to_owned());
+            Some(row(tag, ASSET, &"f".repeat(64)))
+        });
+        assert_eq!(seen, ["v0.10.0"]);
+        assert!(matches!(answer, Answer::Found(update) if update.version == "0.10.0"));
+        let mut seen = vec![];
+        let answer = newest_listed_on_pages(&list, "0.9.0", None, |tag| {
+            seen.push(tag.to_owned());
+            Some(row(tag, if tag=="v0.11.0" {"QuotaGlass-macOS-arm64.zip"} else {ASSET}, &"f".repeat(64)))
+        });
+        assert_eq!(seen, ["v0.11.0", "v0.10.0"]);
+        assert!(matches!(answer, Answer::Found(update) if update.version == "0.10.0"));
+        assert_eq!(newest_listed_on_pages(&list, "0.9.0", None, |_| None), Answer::Failed);
+        let mut seen = vec![];
+        let invalid = newest_listed_on_pages(&list, "0.9.0", None, |tag| {
+            seen.push(tag.to_owned());
+            Some(row(tag, ASSET, if tag == "v0.11.0" {"bad"} else { "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef" }))
+        });
+        assert_eq!(invalid, Answer::Failed);
+        assert_eq!(seen, ["v0.11.0"]);
+        let mut seen = vec![];
+        let unavailable = newest_listed_on_pages(&list, "0.9.0", None, |tag| {
+            seen.push(tag.to_owned());
+            if tag == "v0.11.0" { None } else { Some(row(tag, ASSET, &"f".repeat(64))) }
+        });
+        assert_eq!(unavailable, Answer::Failed);
+        assert_eq!(seen, ["v0.11.0"]);
+        assert_eq!(newest_listed_on_pages(&list, "0.9.0", None, |_| Some("<li>Unavailable</li>".into())), Answer::Failed);
     }
 
     #[test]

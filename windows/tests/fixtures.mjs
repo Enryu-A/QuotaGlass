@@ -10,7 +10,7 @@ const random = () => ((seed = (seed * 1103515245 + 12345) % 2147483648) / 214748
 const pick = list => list[Math.floor(random() * list.length)];
 const int = (from, to) => Math.floor(from + random() * (to - from + 1));
 const base = Date.parse('2026-12-24T00:00:00Z');
-const slim = p => ({ state: p.state, deadline: p.deadline, eta: p.eta, budgetToday: p.budgetToday });
+const slim = p => ({ state: p.state, deadline: p.deadline, eta: p.eta, budgetToday: p.budgetToday, confidence:p.confidence });
 const quota = (id, minutes, remaining, resetAt, observedAt) =>
   ({ id, label: minutes === 300 ? '5h' : '7d', durationMinutes: minutes, used: 100 - remaining, remaining, resetAt, observedAt });
 

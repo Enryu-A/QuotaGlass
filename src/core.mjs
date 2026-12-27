@@ -50,6 +50,41 @@ export function forecast(window,history,now=Date.now()){
  const rate=delta/span;const eta=observed+r/rate*HOUR;
  return {state:eta<deadline?'depleting':'lasts-to-reset',remaining:r,deadline,conditional:false,eta,rate,budgetToday,safeRate:r/until,confidence:rough?'low':'medium',samples};
 }
+// One stable, local-day line. The existing forecast's live budget is never
+// mistaken for today's consumption. If no midnight observation exists, plan
+// from the first observed baseline, not an invented earlier balance.
+export function dailyPace(w, old, history, now, scenario, live) {
+ if(w.durationMinutes!==10080 || w.resetUnknown)return null;
+ const start=new Date(now);start.setHours(0,0,0,0);
+ const end=new Date(now);end.setHours(24,0,0,0);
+ const dayStart=start.getTime(),dayEnd=end.getTime();
+ const previous=old?.dailyPace;
+ const sameDay=previous?.dayStart===dayStart&&previous?.dayEnd===dayEnd;
+ const sameCycle=Number.isFinite(previous?.resetAt)&&Math.abs(w.resetAt-previous.resetAt)<=120000;
+ if(!live || !finite(w.observedAt) || w.observedAt>now || now-w.observedAt>=15*60000 || w.observedAt<dayStart ||
+    !finite(w.remaining)||w.remaining<0||w.remaining>100||!finite(w.resetAt)||w.resetAt<=now)
+   return sameDay&&sameCycle?previous:null;
+ const early=scenario&&!scenario.superseded&&scenario.at>now&&scenario.validUntil>now&&scenario.at<w.resetAt;
+ const horizon=early?scenario.at:w.resetAt;
+ const sameHorizon=finite(previous?.horizon)&&previous.early===!!early&&Math.abs(previous.horizon-horizon)<=120000;
+ const correction=finite(old?.remaining)&&w.remaining>old.remaining&&w.observedAt>old.observedAt;
+ if(sameDay&&sameCycle&&sameHorizon&&!correction&&finite(previous.targetReserve)&&
+    previous.targetReserve>=0&&previous.targetReserve<=100&&finite(previous.anchorAt)&&previous.anchorAt>=dayStart&&
+    previous.anchorAt<=w.observedAt&&finite(previous.anchorRemaining)&&previous.anchorRemaining>=previous.targetReserve&&
+    previous.anchorRemaining<=100)return previous;
+ // Re-plan from current balance if a previously usable announcement was
+ // cancelled/late. Otherwise, prefer the first real observation of this day.
+ const samples=correction||previous&&!sameHorizon?[]:history.filter(x=>x.id===w.id&&
+   Math.abs(x.resetAt-w.resetAt)<=120000&&finite(x.observedAt)&&x.observedAt>=dayStart&&x.observedAt<w.observedAt&&
+   finite(x.used)&&x.used>=0&&x.used<=100).sort((a,b)=>a.observedAt-b.observedAt);
+ let begin=0;for(let i=1;i<samples.length;i++)if(samples[i].used<samples[i-1].used)begin=i;
+ if(samples.at(-1)?.used>100-w.remaining)begin=samples.length;
+ const observed=samples[begin];
+ const anchorAt=observed?.observedAt??w.observedAt;
+ const anchorRemaining=observed?100-observed.used:w.remaining;
+ const targetReserve=early?0:clamp(anchorRemaining*Math.max(0,horizon-dayEnd)/(horizon-anchorAt),0,anchorRemaining);
+ return {dayStart,dayEnd,resetAt:w.resetAt,horizon,early:!!early,anchorAt,anchorRemaining,targetReserve};
+}
 export function providerPlan(windows,history,now){return windows.map(w=>({...w,plan:forecast(w,history,now)}));}
 // The actual refresh entry point uses this pure function. Neither announcements nor
 // credit redemption reminders can become an input to a spending forecast.

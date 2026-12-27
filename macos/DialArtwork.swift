@@ -142,6 +142,29 @@ func drawRing(_ ring: Ring, center: NSPoint, lit: Double, opening: Double, tint:
     unlit.stroke()
 }
 
+/// A slim two-tone needle follows the very same ring/gauge geometry as
+/// the quota ticks. Pick the nearest visible tick if marks merge in a gauge.
+func drawPlanMarker(_ ring: Ring, reserve: Double, pressure: Bool, opening: Double, look: Festival, phase: Double) {
+    let target = min(71,max(0,Int((reserve*0.72).rounded())))
+    for step in 0..<72 {
+      for index in [target-step,target+step] where (0..<72).contains(index) {
+        let mark=look.mark(index,on:ring,opening:opening,lead:0,phase:phase,strength:0)
+        guard mark.opacity>0.6 else { continue }
+        let dx=mark.outer.x-mark.inner.x, dy=mark.outer.y-mark.inner.y
+        let length=hypot(dx,dy)
+        guard length>0 else { continue }
+        let path=NSBezierPath()
+        // Extend inward over the outer-ring tick; keep the original outer reach.
+        path.move(to: NSPoint(x:mark.outer.x-dx/length*8.0,y:mark.outer.y-dy/length*8.0))
+        path.line(to: NSPoint(x:mark.outer.x+dx/length*5.0,y:mark.outer.y+dy/length*5.0))
+        path.lineCapStyle = .round
+        path.lineWidth=3.2; NSColor.ink.withAlphaComponent(0.85).setStroke();path.stroke()
+        path.lineWidth=1.7;(pressure ? NSColor(hex:0xFF514A) : .paper).setStroke();path.stroke()
+        return
+      }
+    }
+}
+
 /// What a festival adds around the outer ring. `age` is the time since it began to dress up: the light goes round and
 /// leaves things hanging behind it. All of it keeps its place when the ring unrolls into a gauge.
 func drawFestival(_ look: Festival, opening: Double, age: Double) {
@@ -339,7 +362,7 @@ final class LightView: NSView {
             fill(depth, [(NSColor(hex: 0x3A57E8), 0.16), (NSColor(hex: 0x2A2FA8), 0.3)], at: [0, 1])
             fill(rim, [(.paper, 0.6), (.paper, 0.16), (.paper, 0.1), (.paper, 0.3)], at: [0, 0.35, 0.7, 1])
         } else {
-            fill(depth, [(NSColor(hex: 0x3450D8), 0.4), (NSColor(hex: 0x1B1F70), 0.6)], at: [0, 1])
+            fill(depth, [(NSColor(hex: 0x263A8D), 0.79), (NSColor(hex: 0x111E4D), 0.85)], at: [0, 1])
             fill(rim, [(.paper, 0.7), (.paper, 0.1), (.paper, 0.04), (.paper, 0.36)], at: [0, 0.3, 0.75, 1])
         }
         for (id, light) in lights { Self.shine(light, Tint.of(id).color(0), strength: strength) }

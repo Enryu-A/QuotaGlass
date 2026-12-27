@@ -30,6 +30,8 @@ pub struct Hand {
     pub value: String,
     pub title: String,
     pub caption: String,
+    pub target_reserve: Option<f64>,
+    pub plan_pressure: bool,
 }
 
 /// One provider's dial. The last hand is the outer ring; a shorter window goes inside it.
@@ -60,6 +62,7 @@ pub fn clock_dials(now: Local, providers: &[String]) -> Vec<Dial> {
             value: format!("{digits:02}"),
             title: title.into(),
             caption: String::new(),
+            target_reserve:None, plan_pressure:false,
         }],
         is_stale: false,
     };
@@ -154,12 +157,18 @@ impl Reading {
             }
         } else {
             let main = if groups.len() > 1 { None } else { live.last() };
-            if let Some((at, _)) = running_out.filter(|(_, w)| w.remaining > 0.0) {
+            if let Some((at, w)) = running_out.filter(|(_, w)| w.remaining > 0.0) {
                 lines.push(note("预计用完", countdown(at, now)));
+                if let Some(rate) = recent_rate(w, now) {
+                    lines.push(note("近况用速", format!("约 {rate:.2}%/h")));
+                }
             } else if running_out.is_none() && main.and_then(|w| w.plan.as_ref()).is_some_and(|p| p.state == "lasts-to-reset") {
                 lines.push(note("照现在的速度", "够用到重置"));
             }
-            if let Some(budget) = main.and_then(|w| w.budget()) {
+            if let Some((w,pace))=main.and_then(|w|active_pace(p,w,now).filter(|p|!p.early).map(|pace|(*w,pace))) {
+                lines.push(note("日末保留（基线后）",percent(pace.target_reserve)));
+                lines.push(note(if w.remaining<pace.target_reserve-0.5 {"已超计划线"}else{"计划内还可用"},percent((w.remaining-pace.target_reserve).max(0.))));
+            } else if let Some(budget) = main.and_then(|w| w.budget()).filter(|_| !scenario_valid(p,now)) {
                 // After a change of plan, say what it was before.
                 let before = event.filter(|e| e.budget_to.map(percent) == Some(percent(budget))).and_then(|e| e.budget_from);
                 let value = match before.map(percent).filter(|b| *b != percent(budget)) {
@@ -170,7 +179,13 @@ impl Reading {
             }
         }
         if let Some(at) = p.scheduled_reset.filter(|at| *at > now) {
-            lines.push(note("公告预计重置", countdown(at, now)));
+            lines.push(note("预计重置", reset_clock(at, now)));
+            if scenario_valid(p, now) {
+                if let Some(w) = live.iter().find(|w| w.minutes() == 10080) {
+                    lines.push(note("周额可用", percent(w.remaining)));
+                    lines.push(note("常规重置", reset_clock(w.reset_at, now)));
+                }
+            }
         }
         if let Some(bank) = &p.bank_plan {
             let expiry = bank.expires_at.map_or("到期时间未知".into(), |t| if t > now { countdown(t, now) + "到期" } else { "已到期".into() });
@@ -186,7 +201,7 @@ impl Reading {
             lines.push(note("官方重置券", countdown(t, now) + "到期"));
         }
         // The lines above already say these.
-        const SAID: [&str; 6] = ["low", "empty", "scheduled", "card-announced", "card-expiring", "public-card-expiring"];
+        const SAID: [&str; 7] = ["low", "empty", "depleting", "scheduled", "card-announced", "card-expiring", "public-card-expiring"];
         if let Some(event) = event.filter(|e| !SAID.contains(&e.kind.as_str())) {
             lines.push(note(event_title(event, now), ago(event.at, now)));
         }
@@ -200,7 +215,9 @@ impl Reading {
                 remaining: Some(w.remaining),
                 value: percent(w.remaining),
                 title,
-                caption: w.known_reset().map(|t| roughly(t, now)).unwrap_or_default(),
+                caption: planning_caption(p, w, now),
+                target_reserve: active_pace(p,w,now).map(|p|p.target_reserve),
+                plan_pressure: active_pace(p,w,now).is_some_and(|p|w.remaining < p.target_reserve-0.5),
             };
             // Separate pools of the same length share a ring, which follows the tighter one.
             match hands.iter_mut().find(|h| h.id == hand.id) {
@@ -221,11 +238,83 @@ impl Reading {
                 value: "—".into(),
                 title: nickname(&p.id).into(),
                 caption: waiting.into(),
+                target_reserve:None, plan_pressure:false,
             });
         }
         let dial = Dial { provider: p.id.clone(), hands, is_stale };
         Self { id: p.id.clone(), name, headline: headline.map(|w| w.remaining), dial, windows, notes: lines }
     }
+}
+
+/// Local calendar time, rather than an assumed timezone or hardcoded hour.
+pub fn reset_clock(ms: f64, now: f64) -> String {
+    let date=crate::when::local(ms);
+    let current=crate::when::local(now);
+    let clock=format!("{}:{:02}",date.hour,date.minute);
+    if date.day==current.day { return clock; }
+    if date.day==current.day+1 {
+        return format!("{}{}",if (6..12).contains(&date.hour) {"明早"} else {"明天"},clock);
+    }
+    let (month,day)=date.month_day();
+    format!("{month}月{day}日 {clock}")
+}
+fn scenario_valid(p: &Provider, now: f64) -> bool {
+    p.id == "codex" && p.announcement_scenario.as_ref().is_some_and(|s|
+        !s.superseded && s.at > now && s.valid_until > now)
+}
+fn active_pace<'a>(p:&Provider,w:&'a Quota,now:f64)->Option<&'a crate::plan::DailyPace> {
+    let pace=w.daily_pace.as_ref()?;
+    if p.status!="live"||w.minutes()!=10080||w.observed_at>now||now-w.observed_at>=15.*MINUTE||
+       w.reset_unknown||w.reset_at<=now||(w.reset_at-pace.reset_at).abs()>120_000.||
+       !(0.0..=100.0).contains(&pace.target_reserve)||!(0.0..=100.0).contains(&w.remaining)||
+       !(pace.anchor_at>=pace.day_start&&w.observed_at>=pace.day_start&&w.observed_at>=pace.anchor_at)||
+       pace.day_start!=crate::when::at_hour(crate::when::local(now).day,0)||
+       pace.day_end!=crate::when::next_midnight(now){return None;}
+    let early=scenario_valid(p,now);
+    if pace.early!=early||early&&p.announcement_scenario.as_ref().is_some_and(|s|(s.at-pace.horizon).abs()>120_000.) {return None;}
+    Some(pace)
+}
+pub fn compact_reset_clock(at:f64,now:f64)->String {
+    let d=crate::when::local(at);let n=crate::when::local(now);
+    if d.day==n.day {return if d.minute==0{format!("{}点重置",d.hour)}else{format!("{}:{:02}重置",d.hour,d.minute)};}
+    if d.day==n.day+1 {
+        let prefix=if (6..12).contains(&d.hour){"明早"}else{"明天"};
+        return if d.minute==0{format!("{prefix}{}点",d.hour)}else{format!("明{}:{:02}",d.hour,d.minute)};
+    }
+    roughly(at,now)
+}
+fn compact_elapsed(eta:f64,now:f64)->String {
+    let m=((eta-now)/MINUTE).ceil().max(1.);
+    if m<60.{return format!("{m}分");}let h=(m/60.).round();
+    if h<48.{return format!("{h}h");}
+    format!("{}天",(m/1440.).round())
+}
+pub fn planning_caption(p: &Provider, w: &Quota, now: f64) -> String {
+    let fallback = || w.known_reset().map(|t| roughly(t, now)).unwrap_or_default();
+    if p.status != "live" || w.minutes() != 10080 || w.observed_at > now ||
+       now-w.observed_at >= 15.0*MINUTE || w.known_reset().is_none() { return fallback(); }
+    let Some(budget) = w.budget().filter(|v| v.is_finite()) else { return fallback(); };
+    if scenario_valid(p, now) { return compact_reset_clock(p.announcement_scenario.as_ref().unwrap().at,now); }
+    let pace=active_pace(p,w,now);
+    let pressure=pace.is_some_and(|p|w.remaining<p.target_reserve-0.5);
+    let available=pace.map_or(budget,|p|(w.remaining-p.target_reserve).max(0.));
+    let safe=if pressure{"超计划".into()}else{percent(available)};
+    if let Some(eta) = w.runs_out_at().filter(|t| *t > now) {
+        if w.plan.as_ref().and_then(|p| p.confidence.as_deref()) == Some("medium") {
+            return format!("{safe}·{}尽", compact_elapsed(eta,now));
+        }
+    }
+    if w.plan.as_ref().is_some_and(|p|p.state=="lasts-to-reset"&&p.confidence.as_deref()==Some("medium")) {
+        return format!("{safe}·够到期");
+    }
+    if pressure{"超计划".into()}else{format!("今日{safe}")}
+}
+fn recent_rate(q: &Quota, now: f64) -> Option<f64> {
+    if q.observed_at > now || now-q.observed_at >= 15.0*MINUTE || q.remaining <= 0.0 ||
+       q.plan.as_ref()?.confidence.as_deref() != Some("medium") { return None; }
+    let eta = q.plan.as_ref()?.eta.filter(|t| *t > now)?;
+    let r = q.remaining * 3_600_000.0 / (eta-q.observed_at);
+    r.is_finite().then_some(r)
 }
 
 /// A provider that was never connected takes no room, unless there is nothing else to show.
@@ -266,7 +355,11 @@ pub(crate) fn readings_for(state: Option<&State>, now: f64, hidden_when_full: &s
                     &missing
                 }
             };
-            Reading::new(p, event, now)
+            let mut reading = Reading::new(p, event, now);
+            if let Some(alternative) = state.and_then(|s| crate::advice::suggestion(p, &s.providers, omit, now)) {
+                reading.notes.push(note(format!("额度紧张，可考虑 {}", nickname(alternative)), ""));
+            }
+            reading
         })
         .collect()
 }
@@ -286,7 +379,12 @@ pub fn updated_text(state: Option<&State>, id: &str, now: f64) -> String {
 /// The tray tooltip, which Windows also reads aloud.
 pub fn summary(readings: &[Reading]) -> String {
     let parts: Vec<String> =
-        readings.iter().map(|r| format!("{} {}", r.name, r.headline.map_or("未连接".into(), percent))).collect();
+        readings.iter().map(|r| {
+            let value=r.headline.map_or("未连接".into(),percent);
+            let pace=r.dial.hands.iter().find(|h|h.target_reserve.is_some()).map(|h|
+                format!("，{}，日末保留{}{}",h.caption,percent(h.target_reserve.unwrap()),if h.plan_pressure{"，已超计划"}else{""})).unwrap_or_default();
+            format!("{} {}{}",r.name,value,pace)
+        }).collect();
     parts.join("\n")
 }
 
@@ -307,6 +405,7 @@ pub fn event_title(e: &Event, now: f64) -> String {
         "scheduled" => format!("{name} 预计 {}重置", countdown(e.reset_at.unwrap_or(now), now)),
         "schedule-missed" => "预告的重置还没到账".into(),
         "schedule-cancelled" => "重置预告取消了".into(),
+        "depleting" => format!("{name} 预计提前用完"),
         "low" => format!("{name} 只剩 {}", percent(e.left.unwrap_or(0.0))),
         "empty" => format!("{name} {}额度用完了", e.duration_minutes.map(duration_name).unwrap_or_default()),
         "card-expiring" => format!("{name} 重置券快到期了"),
@@ -334,6 +433,7 @@ pub fn event_line(e: &Event, now: f64) -> String {
         "scheduled" => format!("{name} 预计 {}重置", time(e.reset_at)),
         "schedule-missed" => format!("{name} 预告的重置还没到"),
         "schedule-cancelled" => format!("{name} 的重置预告取消了"),
+        "depleting" => format!("{name} 预计提前用完，约 {}", time(e.runs_out_at)),
         "low" => match e.runs_out_at {
             Some(t) => format!("{name} 只剩 {}，约 {}用完", percent(e.left.unwrap_or(0.0)), countdown(t, now)),
             None if e.reset_at.is_none() => format!("{name} 只剩 {}", percent(e.left.unwrap_or(0.0))),
@@ -362,6 +462,31 @@ pub fn reasons_to_cheer(events: &[Event], cheered: impl Fn(&str) -> f64) -> Vec<
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn daily_marker_requires_current_reading_after_anchor() {
+        let day_start = crate::when::at_hour(crate::when::local(1_798_122_000_000.).day,0);
+        let now = day_start + 2.*MINUTE;
+        let cycle = now+7.*crate::when::DAY;
+        let mut w = Quota::new("weekly".into(),"7d",Some(60.),Some(cycle),Some(10080),now).unwrap();
+        let pace = crate::plan::DailyPace { day_start, day_end:crate::when::next_midnight(now),
+            reset_at:cycle,horizon:cycle,early:false,anchor_at:day_start+MINUTE,anchor_remaining:60.,target_reserve:50. };
+        w.daily_pace=Some(pace.clone());
+        let p=provider("codex","live",vec![w.clone()]);
+        assert_eq!(active_pace(&p,&w,now).map(|p|p.target_reserve),Some(50.));
+        w.observed_at=day_start-1000.;
+        assert!(active_pace(&p,&w,now).is_none(),"previous day, less than 15 minutes ago");
+        w.observed_at=day_start+1000.;
+        assert!(active_pace(&p,&w,now).is_none(),"today, but before the baseline");
+        w.observed_at=pace.anchor_at;
+        assert!(active_pace(&p,&w,now).is_some(),"exact baseline is valid");
+        for remaining in [-1.,101.,f64::NAN] {
+            w.remaining=remaining;
+            assert!(active_pace(&p,&w,now).is_none());
+        }
+        w.remaining=40.;
+        assert!(active_pace(&p,&w,now).is_some(),"a fresh valid reading restores the marker");
+    }
 
     #[test]
     fn available_providers_take_priority_over_placeholders() {

@@ -26,7 +26,7 @@ fn forecasts_and_credit_advice() {
         let (window, history): (Quota, Vec<Quota>) = (read(&case["window"]), read(&case["history"]));
         let now = case["now"].as_f64().unwrap();
         let (got, want): (Plan, Plan) = (forecast(&window, &history, now), read(&case["plan"]));
-        assert_eq!((&got.state, got.deadline), (&want.state, want.deadline), "case {i}");
+        assert_eq!((&got.state, got.deadline, &got.confidence), (&want.state, want.deadline, &want.confidence), "case {i}");
         for (a, b) in [(got.eta, want.eta), (got.budget_today, want.budget_today)] {
             assert!(a.is_some() == b.is_some() && (a.unwrap_or(0.0) - b.unwrap_or(0.0)).abs() < 1e-3, "case {i}: {got:?} {want:?}");
         }
@@ -96,7 +96,7 @@ fn feeds_and_adapters() {
 #[test]
 fn an_unreadable_page_keeps_what_still_holds() {
     let card = Announcement { id: "c".into(), kind: "banked".into(), at: 1.0, expires_at: Some(100.0) };
-    let schedule = Schedule { at: 200.0, url: String::new() };
+    let schedule = Schedule { at: 200.0, url: String::new(), checked_at: None, scenario_eligible: false, global: false };
     let old = Feed { latest: Some(card.clone()), card: Some(card), scheduled: Some(Some(schedule)) };
     assert_eq!(keep_announcement(Some(&old), 50.0), old);
     let later = keep_announcement(Some(&old), 150.0);

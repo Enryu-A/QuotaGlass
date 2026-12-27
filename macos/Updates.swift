@@ -172,12 +172,23 @@ final class Updates {
         guard let tag = address.components(separatedBy: "/tag/").last, tag != address,
               tag.range(of: #"^v[0-9]+\.[0-9]+\.[0-9]+$"#, options: .regularExpression) != nil
         else { throw Problem("没有查到新版本，稍后再试") }
-        let page = String(decoding: try fetch("\(pages)/expanded_assets/\(tag)"), as: UTF8.self)
-        guard let name = page.range(of: assetName),
-              let digest = page.range(of: "sha256:[0-9a-f]{64}", options: .regularExpression, range: name.upperBound..<page.endIndex)
-        else { throw Problem("没有查到新版本，稍后再试") }
-        let asset = Release.Asset(name: assetName, digest: String(page[digest]))
-        return [Release(tag_name: tag, assets: [asset], draft: false, prerelease: false)]
+        func release(_ candidate: String) throws -> Release? {
+            let page = String(decoding: try fetch("\(pages)/expanded_assets/\(candidate)"), as: UTF8.self)
+            switch ReleasePages.digest(page, repository: repository, tag: candidate, asset: assetName) {
+            case .missing: return nil
+            case .invalid: throw Problem("安装包没有有效校验信息，稍后再试")
+            case .found(let digest):
+                return Release(tag_name: candidate, assets: [Release.Asset(name: assetName, digest: digest)], draft: false, prerelease: false)
+            }
+        }
+        if let newest = try release(tag) { return [newest] }
+        // The newest public release may be Windows-only. Search the recent public
+        // release index rather than misreporting that no Mac version is available.
+        let index = String(decoding: try fetch(pages), as: UTF8.self)
+        for candidate in ReleasePages.tags(index, repository: repository) where candidate != tag {
+            if let matching = try release(candidate) { return [matching] }
+        }
+        throw Problem("没有查到新版本，稍后再试")
     }
 
     /// `reading` asks for something about the answer, such as where it came from, in place of its text.

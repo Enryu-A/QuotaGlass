@@ -4,6 +4,8 @@
 set -euo pipefail
 cd "$(dirname "$0")/../.."
 place=$(mktemp -d); app="$place/QuotaGlass.app"
+swiftc macos/ReleasePages.swift macos/tests/release_pages.swift -o "$place/release-pages"
+"$place/release-pages"
 cp -R build/QuotaGlass.app "$app"
 version() { plutil -extract CFBundleShortVersionString raw "$app/Contents/Info.plist"; }
 running() { pgrep -f "$app/Contents/MacOS/QuotaGlass" || true; }
@@ -14,7 +16,7 @@ pack() {
   codesign --force --sign - "$place/new/QuotaGlass.app" 2>/dev/null
   ditto -c -k --keepParent "$place/new/QuotaGlass.app" "$place/$1.zip"
 }
-update() { "$app/Contents/MacOS/QuotaGlass" --update "$place/$1.zip" "$1" & sleep "$2"; }
+update() { env -u GH_TOKEN "$app/Contents/MacOS/QuotaGlass" --update "$place/$1.zip" "$1" & sleep "$2"; }
 
 pack 9.0.0; update 9.0.0 15
 echo "after a good update: $(version), running: $(running)"
@@ -33,9 +35,24 @@ rm -rf "$app"; cp -R build/QuotaGlass.app "$app"
 plutil -replace CFBundleShortVersionString -string 0.0.1 "$app/Contents/Info.plist"
 codesign --force --sign - "$app" 2>/dev/null
 defaults write com.quotaglass.desktop automaticallyInstallsUpdates -bool false
-latest=$(curl -fsSL -o /dev/null -w '%{url_effective}' https://github.com/Jay1023CN/QuotaGlass/releases/latest); latest=${latest##*/v}
-"$app/Contents/MacOS/QuotaGlass" --update-now & # Prints what the menu bar says.
-for second in $(seq 60); do [ "$(version 2>/dev/null)" = "$latest" ] && break; sleep 1; done
+# The latest global release can be Windows-only. Compute the independent
+# expectation from the platform asset on the official release API. CI's
+# read-only token is only for this assertion, not passed to the production app.
+if [ -n "${GH_TOKEN:-}" ]; then
+  releases=$(gh api 'repos/Jay1023CN/QuotaGlass/releases?per_page=12')
+else
+  releases=$(curl -fsSL 'https://api.github.com/repos/Jay1023CN/QuotaGlass/releases?per_page=12')
+fi
+latest=$(printf '%s' "$releases" | node -e '
+const fs=require("fs");
+const rs=JSON.parse(fs.readFileSync(0,"utf8"));
+const versions=rs.filter(r=>!r.draft&&!r.prerelease&&/^v[0-9]+\.[0-9]+\.[0-9]+$/.test(r.tag_name)&&
+  r.assets.some(a=>a.name==="QuotaGlass-macOS-arm64.zip"&&/^sha256:[a-f0-9]{64}$/.test(a.digest??"")))
+  .map(r=>r.tag_name.slice(1)).sort((a,b)=>b.localeCompare(a,undefined,{numeric:true}));
+if(!versions.length)process.exit(1);process.stdout.write(versions[0]);')
+[ -n "$latest" ]
+env -u GH_TOKEN "$app/Contents/MacOS/QuotaGlass" --update-now & # Prints what the menu bar says.
+for second in $(seq 180); do [ "$(version 2>/dev/null)" = "$latest" ] && break; sleep 1; done
 curl -sS -o /dev/null -w "GitHub answers %{http_code}\n" "https://api.github.com/repos/Jay1023CN/QuotaGlass/releases?per_page=12"
 sleep 8
 echo "after 立即更新: $(version) in ${second} s, latest: $latest, running: $(running)"

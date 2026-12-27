@@ -100,6 +100,7 @@ struct PersonalTheme {
 #[serde(rename_all = "camelCase", default)]
 struct Settings {
     last_event: f64,
+    mute_quota_reminders: bool,
     /// The last reset of each provider that was celebrated.
     cheered: HashMap<String, f64>,
     /// The last year whose end was counted down.
@@ -214,6 +215,7 @@ mod theme_tests {
 struct Note {
     about: About,
     text: String,
+    quota_event: Option<crate::resets::Event>,
 }
 
 /// What a short run of this program is doing about updates.
@@ -731,10 +733,14 @@ impl App {
         self.save();
         // After a night asleep, yesterday's news is only noise.
         let oldest = if self.still() { 0.0 } else { now - 6.0 * HOUR };
-        for e in news.iter().filter(|e| e.at > oldest) {
+        if !self.still() && crate::advice::quiet(when::local(now).hour, self.settings.mute_quota_reminders) {
+            return;
+        }
+        let still = self.still();
+        for e in news.iter().filter(|e| e.at > oldest && (still || crate::advice::major_notice(e))) {
             let text = event_line(e, now);
             if self.waiting.iter().all(|n| n.text != text) {
-                self.waiting.push(Note { about: About::Provider(e.provider.clone()), text });
+                self.waiting.push(Note { about: About::Provider(e.provider.clone()), text, quota_event: Some(e.clone()) });
             }
         }
         self.show_capsule();
@@ -754,11 +760,23 @@ impl App {
 
     fn tell(&mut self, about: About, text: &str) {
         self.capsule = None;
-        self.waiting.insert(0, Note { about, text: text.into() });
+        self.waiting.insert(0, Note { about, text: text.into(), quota_event: None });
         self.show_capsule();
     }
 
     fn show_capsule(&mut self) {
+        if !self.still() {
+            let now=when::now();
+            let quiet=crate::advice::quiet(when::local(now).hour,self.settings.mute_quota_reminders);
+            let state=self.state.as_ref();
+            self.waiting.retain_mut(|note| {
+                let Some(e)=note.quota_event.as_ref() else { return true };
+                if quiet { return false; }
+                let Some(current)=state.and_then(|s| crate::advice::current_notice(e,&s.providers,now)) else { return false };
+                note.text=event_line(&current,now);
+                true
+            });
+        }
         if self.capsule.is_some() || self.waiting.is_empty() {
             return;
         }
@@ -828,7 +846,7 @@ impl App {
                     } else if self.settings.manual_updates && self.settings.told != version {
                         self.settings.told = version.clone();
                         self.save();
-                        self.waiting.push(Note { about: About::Update, text: format!("QuotaGlass {version} 可以更新了，点开看看") });
+                        self.waiting.push(Note { about: About::Update, text: format!("QuotaGlass {version} 可以更新了，点开看看"), quota_event: None });
                         self.show_capsule();
                     }
                 }
@@ -1435,6 +1453,11 @@ impl App {
                 self.settings.background_follows ^= true;
                 self.recolor();
             }
+            19 => {
+                self.settings.mute_quota_reminders ^= true;
+                if self.settings.mute_quota_reminders { self.waiting.retain(|note| note.quota_event.is_none()); }
+                self.save();
+            }
             26 => self.show_clock(owner),
             _ => {}
         }
@@ -1589,10 +1612,10 @@ fn show_menu(owner: HWND) {
     }) else {
         return;
     };
-    let Some((in_front, show_all, rings_only, text_style, auto_update, glass, mood, follows, found, active_theme)) = with_app(|app| {
+    let Some((in_front, show_all, rings_only, text_style, auto_update, glass, mood, follows, found, active_theme, mute_reminders)) = with_app(|app| {
         let s = &app.settings;
         let active_theme = THEMES.iter().position(|t| t.matches(s.background, s.background_follows, s.glass(), s.rings_only, s.text_style.color, &s.ring_colors));
-        (s.in_front, s.show_all, s.rings_only, s.text_style, !s.manual_updates, s.glass(), s.background, s.background_follows, app.found.as_ref().map(|u| u.version.clone()), active_theme)
+        (s.in_front, s.show_all, s.rings_only, s.text_style, !s.manual_updates, s.glass(), s.background, s.background_follows, app.found.as_ref().map(|u| u.version.clone()), active_theme, s.mute_quota_reminders)
     })
     else {
         return;
@@ -1681,6 +1704,7 @@ fn show_menu(owner: HWND) {
         line();
         add(2, "放在桌面上", pinned, !still);
         add(3, "保持在其他窗口前面", in_front, pinned);
+        add(19, "静音额度提醒（23–8 点自动静音）", mute_reminders, !still);
         add(4, "开机自动启动", system::starts_with_windows().is_some(), true);
         if !claude_connected(&claude_settings()) {
             add(5, "接上 Claude Code 状态栏", false, true);
@@ -1870,10 +1894,10 @@ pub fn run(options: Options) {
             if app.options.updated {
                 // The old version is only thrown away once this one has run for a moment.
                 SetTimer(main, PROVEN, 3_000, None);
-                app.waiting.push(Note { about: About::Notes, text: format!("已更新到 {}", updates::installed()) });
+                app.waiting.push(Note { about: About::Notes, text: format!("已更新到 {}", updates::installed()), quota_event: None });
             }
             if app.options.not_updated {
-                app.waiting.push(Note { about: About::Card, text: "新版本没有装上，已换回原来的版本".into() });
+                app.waiting.push(Note { about: About::Card, text: "新版本没有装上，已换回原来的版本".into(), quota_event: None });
             }
             if !app.still() && !app.settings.off_desktop {
                 app.pin(true);
