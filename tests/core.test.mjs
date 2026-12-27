@@ -39,3 +39,18 @@ test('credit count alone never increases remaining or budget, even after a credi
 test('only confirmed new quota recomputes after redemption',()=>{const next=evening+HOUR;const refreshed=windowOf({id:weekly.id,label:'7d',used:0,reset:next+168*HOUR,duration:10080,at:next});const [after]=enrichProviders(account([refreshed],{availableCount:0,details:[]}),null,[weekly],next);assert.equal(after.windows[0].remaining,100);assert.equal(after.windows[0].plan.deadline,refreshed.resetAt);assert.equal(after.windows[0].plan.state,'measuring');assert.ok(Math.abs(after.windows[0].plan.budgetToday-(100*3/168))<1e-9);});
 test('small confirmed usage decrease also invalidates prior burn-rate history',()=>{const current={...weekly,used:2,remaining:98,observedAt:evening};const before=[{...weekly,used:1,observedAt:evening-4*HOUR},{...weekly,used:3,observedAt:evening-2*HOUR},{...weekly,used:4,observedAt:evening-HOUR}];assert.equal(forecast(current,before,evening).state,'measuring');});
 test('public forecast news is not proof of personal reset and does not suppress bank review',()=>{const signal=parseAnnouncement('codex',{data:{scheduled_reset:{scheduled_for:new Date(evening+HOUR).toISOString(),announced_at:new Date(evening-1000).toISOString(),source:{author:'thsottiaux',url:'https://x.com/thsottiaux/status/123'}}}},null,evening);assert.equal(signal.scheduled.at,evening+HOUR);const [p]=enrichProviders(account([weekly,five]),null,[],evening,signal);assert.ok(Math.abs(p.windows[0].plan.budgetToday-4/3)<1e-9);assert.equal(p.windows[1].plan.budgetToday,24);assert.equal(p.bankPlan.plannedAt,evening+2*HOUR);});
+
+test('Antigravity flat quota lists skip malformed entries without losing valid readings',()=>{
+ const good={group:'Gemini Models',window:'weekly',remainingFraction:.63,resetTime:'2026-12-29T01:00:00Z'};
+ assert.deepEqual(parseAntigravity({quotas:[null,{},good]},now),parseAntigravity({quotas:[good]},now));
+});
+test('Antigravity grouped quotas skip missing or non-array buckets and null groups',()=>{
+ const good={name:'Gemini Models',buckets:[{window:'weekly',remainingFraction:.63,resetTime:'2026-12-29T01:00:00Z'}]};
+ const data=groups=>({command:{name:'usage',data:{groups}}});
+ const expected=parseAntigravity(data([good]),now);
+ assert.equal(expected.length,1);
+ for(const invalid of [null,{name:'incomplete'},{name:'invalid',buckets:{}}]){
+  assert.deepEqual(parseAntigravity(data([invalid,good]),now),expected);
+ }
+ assert.deepEqual(parseAntigravity(data([{...good,buckets:[null,...good.buckets]}]),now),expected);
+});
