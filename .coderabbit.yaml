@@ -1,0 +1,13 @@
+# yaml-language-server: $schema=https://coderabbit.ai/integrations/schema.v2.json
+# On-demand reviews only; no automatic approvals.
+version: 2
+language: zh-CN
+inheritance: false
+reviews:
+  auto_review:
+    enabled: false
+    auto_incremental_review: false
+    description_keyword: ""
+    labels: []
+  auto_approvals:
+    enabled: false
