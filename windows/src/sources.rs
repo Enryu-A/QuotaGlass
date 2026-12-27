@@ -90,6 +90,18 @@ fn pick<'a>(value: &'a Value, keys: &[&str]) -> &'a Value {
     keys.iter().map(|k| &value[*k]).find(|v| !v.is_null()).unwrap_or(&Value::Null)
 }
 
+/// A successful quota-format response is evidence even when its target group is absent.
+fn antigravity_response(raw: &Value) -> bool {
+    if raw["quota"].is_object() {return true;}
+    let inner=if raw["command"]["name"]=="usage" { &raw["command"]["data"] } else {pick(raw,&["response","result"])};
+    let inner=if inner.is_null() {raw} else {inner};
+    let parsed:Value;
+    let body=if let Some(text)=inner.as_str() {
+        parsed=serde_json::from_str(text).unwrap_or_default(); &parsed
+    } else {inner};
+    body.is_array() || ["groups","quotas","limits","quotaLimits"].into_iter().any(|key|body[key].is_array())
+}
+
 pub fn parse_antigravity(raw: &Value, at: f64) -> Vec<Quota> {
     if let Some(quota) = raw["quota"].as_object() {
         let rows: Vec<Value> = quota.iter().filter_map(|(key, w)| {
@@ -178,9 +190,11 @@ pub fn parse_usage_status(raw: &Value, now: f64) -> HashMap<&'static str, Provid
                 }
             }
         }
-        if !windows.is_empty() {
-            let status = if now - at > STALE { "stale" } else { "live" };
-            out.insert(id, provider(id, status, windows));
+        if !windows.is_empty() || id=="antigravity" && agent["groups"].is_array() {
+            let status = if windows.is_empty() {"unavailable"} else if now-at>STALE {"stale"} else {"live"};
+            let mut p=provider(id,status,windows);
+            if id=="antigravity" {p.primary_observed_at=Some(at);}
+            out.insert(id,p);
         }
     }
     out
@@ -319,6 +333,45 @@ pub fn agy_cache(raw: &Value) -> Vec<Quota> {
     out
 }
 
+pub(crate) fn primary_antigravity_id(id:&str)->bool {
+    let parts=id.split(':').collect::<Vec<_>>();
+    parts.len()==3 && parts[0]=="antigravity" && (parts[1].eq_ignore_ascii_case("Gemini Models")||parts[1].eq_ignore_ascii_case("Gemini")) && matches!(parts[2],"5h"|"7d")
+}
+
+/// Keep only the explicitly identified Gemini pool used for Antigravity.
+/// The older cache names the same pool "Gemini". Never combine aliases or other pools.
+pub fn primary_antigravity(windows: &[Quota]) -> Vec<Quota> {
+    let group = |w: &Quota, name: &str| {
+        if let Some(g)=w.group.as_deref().filter(|g|!g.trim().is_empty()) {
+            return g.split_whitespace().collect::<Vec<_>>().join(" ").eq_ignore_ascii_case(name);
+        }
+        let id=w.id.split(':').collect::<Vec<_>>();
+        id.len()==3 && id[0]=="antigravity" && id[1].eq_ignore_ascii_case(name) && matches!(id[2],"5h"|"7d")
+    };
+    let name = if windows.iter().any(|w| group(w, "Gemini Models")) { "Gemini Models" } else { "Gemini" };
+    let mut out = Vec::new();
+    for (minutes,label) in [(300,"5h"),(10080,"7d")] {
+        let mut rows = windows.iter().filter(|w| group(w,name) && w.duration_minutes==Some(minutes) && w.reset_at.is_finite() && w.reset_at>0. && w.observed_at.is_finite() && w.observed_at>0. && !w.reset_unknown && (0.0..=100.0).contains(&w.remaining));
+        let Some(first)=rows.next() else {continue;};
+        let mut best=first;
+        let mut valid=true;
+        for row in rows {
+            if row.remaining!=first.remaining || row.reset_at!=first.reset_at || row.reset_unknown!=first.reset_unknown {
+                valid=false; break;
+            }
+            if row.observed_at>best.observed_at {best=row;}
+        }
+        if valid && (0.0..=100.0).contains(&best.remaining) {
+            let mut w=best.clone();
+            w.id=format!("antigravity:Gemini Models:{label}");
+            w.group=Some("Gemini Models".into());
+            w.label=label.into(); w.used=100.-w.remaining;
+            out.push(w);
+        }
+    }
+    out
+}
+
 /// The newest of these readings that is still about the present.
 fn newest(id: &str, sources: Vec<Vec<Quota>>, now: f64) -> Provider {
     let (mut windows, mut time) = (Vec::new(), 0.0);
@@ -342,16 +395,29 @@ pub(crate) fn latest_open(windows: &[Quota], now: f64) -> f64 {
 #[serde(rename_all = "camelCase")]
 struct DesktopQuota {
     attempted_at: f64,
+    #[serde(default)]
+    observed_at: Option<f64>,
     windows: Vec<Quota>,
 }
 
 fn read_antigravity(
-    mut sources: Vec<Vec<Quota>>, file: &Path, now: f64,
+    mut sources: Vec<(Vec<Quota>, Option<f64>)>, file: &Path, now: f64,
     query: impl FnOnce(&mut dyn FnMut() -> bool) -> Option<Value>,
 ) -> Provider {
     let mut cached = read_json::<DesktopQuota>(file).unwrap_or_default();
-    sources.push(cached.windows.clone());
-    let current = newest("antigravity", sources, now);
+    sources.push((cached.windows.clone(),cached.observed_at));
+    let mut current=provider("antigravity","unavailable",vec![]);
+    let mut latest=0.;
+    for (mut rows,at) in sources {
+        rows.retain(|w|w.reset_at>now && w.observed_at>0. && w.observed_at<=now+MINUTE);
+        let Some(at)=at.filter(|at|at.is_finite() && *at>0. && *at<=now+MINUTE)
+            .or_else(||Some(latest_open(&rows,now)).filter(|at|*at>0.)) else {continue;};
+        if at>latest {
+            latest=at;
+            current=provider("antigravity",if rows.is_empty() {"unavailable"} else if rows.iter().any(|w|now-w.observed_at>=STALE) {"stale"} else {"live"},rows);
+            current.primary_observed_at=Some(at);
+        }
+    }
     // Even a live reading may be minutes old, so the running app is asked every time.
     if (0.0..DESKTOP_INTERVAL).contains(&(now - cached.attempted_at)) { return current }
     cached.attempted_at = now;
@@ -366,12 +432,15 @@ fn read_antigravity(
         }
         write_json(file, &cached).is_ok()
     }) else { return current };
-    let mut windows = parse_antigravity(&raw, now);
-    windows.retain(|w| w.reset_at > now);
-    if windows.is_empty() { return current }
-    cached.windows = windows;
-    let _ = write_json(file, &cached);
-    provider("antigravity", "live", cached.windows)
+    if !antigravity_response(&raw) {return current;}
+    let mut windows=parse_antigravity(&raw,now);
+    windows.retain(|w|w.reset_at>now);
+    cached.windows=windows;
+    cached.observed_at=Some(now);
+    let _=write_json(file,&cached);
+    let mut current=provider("antigravity",if cached.windows.is_empty() {"unavailable"} else {"live"},cached.windows);
+    current.primary_observed_at=Some(now);
+    current
 }
 
 // Read only the visible usage cycles via Windows accessibility, never browser storage.
@@ -457,11 +526,11 @@ pub fn read_providers(recent: &[Quota], now: f64, query_gemini: bool) -> Vec<Pro
         claude.extend(claude_desktop(&dir));
     }
     claude.push(snapshot("claude"));
-    let anti = vec![
-        read_json::<LocalStatus>(&status_file(true)).map(|s| s.windows).unwrap_or_default(),
-        agy_cache(&file(usage.join("agy_quota_cache.json"))),
-        snapshot("antigravity"),
-    ];
+    let local_anti=read_json::<LocalStatus>(&status_file(true)).map(|s|(s.windows,Some(s.observed_at))).unwrap_or_default();
+    let raw_cache=file(usage.join("agy_quota_cache.json"));
+    let cache_at=raw_cache["groups"].is_array().then(||epoch_ms(&raw_cache["fetched_at"])).flatten();
+    let snap=snapshots.remove("antigravity").map(|p|(p.windows,p.primary_observed_at)).unwrap_or_default();
+    let anti=vec![local_anti,(agy_cache(&raw_cache),cache_at),snap];
     let antigravity = read_antigravity(anti, &data_dir().join("antigravity-desktop.json"), now, |_mark| {
         #[cfg(windows)]
         { crate::antigravity::desktop_quota(_mark) }
@@ -572,9 +641,13 @@ pub fn status_line(agy: bool) -> String {
     }
     let at = now();
     let parse = if agy { parse_antigravity } else { parse_claude };
-    let mut windows = parse(&serde_json::from_str(&text).unwrap_or_default(), at);
-    windows.retain(|w| w.reset_at > at);
+    let raw=serde_json::from_str(&text).unwrap_or_default();
+    let mut windows=parse(&raw,at);
+    windows.retain(|w|w.reset_at>at);
     if windows.is_empty() {
+        if agy && antigravity_response(&raw) {
+            let _=write_json(&status_file(true),&LocalStatus{observed_at:at,windows});
+        }
         return unavailable();
     }
     let line = windows.iter().map(|w| {
@@ -694,11 +767,29 @@ mod desktop_tests {
     }
 
     #[test]
+    fn confirmed_empty_desktop_response_blocks_older_cache_even_when_hub_closes() {
+        let dir=env::temp_dir().join(format!("quota-hub-empty-{}",std::process::id()));
+        let file=dir.join("antigravity-desktop.json");
+        let start=now();
+        let rows=parse_antigravity(&json!({"quota":{"gemini-weekly":{"remaining_fraction":1.,"reset_in_seconds":85000}}}),start-MINUTE);
+        let get=|at,reply|read_antigravity(vec![(rows.clone(),None)],&file,at,|mark| {
+            assert!(mark()); reply
+        });
+        let empty=get(start,Some(json!({"response":{"groups":[]}})));
+        assert!(empty.windows.is_empty());
+        assert_eq!(empty.primary_observed_at,Some(start));
+        let closed=get(start+6000.,None);
+        assert!(closed.windows.is_empty());
+        assert_eq!(closed.primary_observed_at,Some(start));
+        fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
     fn a_newer_reading_from_the_command_line_wins_when_the_desktop_app_is_closed() {
         let file = env::temp_dir().join(format!("quota-hub-none-{}.json", std::process::id()));
         let start = now();
         let cli = |share: f64, at: f64| parse_antigravity(&json!({ "quota": { "gemini-weekly": { "remaining_fraction": share, "reset_in_seconds": 85000 } } }), at);
-        let read = read_antigravity(vec![cli(0.8, start - MINUTE), cli(0.7, start)], &file, start, |_| None);
+        let read = read_antigravity(vec![(cli(0.8, start - MINUTE),None), (cli(0.7, start),None)], &file, start, |_| None);
         assert_eq!((read.windows[0].remaining.round(), read.status.as_str()), (70.0, "live"));
         // Nothing was asked, so nothing is written down.
         assert!(!file.exists());
@@ -742,6 +833,44 @@ mod tests {
     fn gemini_shows_remaining_and_rejects_invalid_rows() {
         let rows = parse_gemini("300 25 60000\n10080 0 180000\n300 101 20000\n300 10 0", 1000.0);
         assert_eq!(rows.iter().map(|q| q.remaining).collect::<Vec<_>>(), [75.0, 100.0]);
+    }
+
+    #[test]
+    fn antigravity_primary_pool_is_explicit_complete_and_order_independent() {
+        let at=1_798_122_000_000.;
+        let raw=json!({"response":{"groups":[
+            {"displayName":"Claude and GPT models","buckets":[
+                {"window":"weekly","remainingFraction":0.5,"resetAt":at+600000000.},
+                {"window":"5h","remainingFraction":0.3,"resetAt":at+9000000.}]},
+            {"displayName":"Gemini Models","buckets":[
+                {"window":"weekly","remainingFraction":1.0,"resetAt":at+500000000.},
+                {"window":"5h","remainingFraction":1.0,"resetAt":at+7000000.}]}
+        ]}});
+        let all=parse_antigravity(&raw,at);
+        assert_eq!(all.len(),4);
+        let primary=primary_antigravity(&all);
+        assert_eq!(primary.iter().map(|w|(w.remaining,w.reset_at)).collect::<Vec<_>>(),[(100.,at+7000000.),(100.,at+500000000.)]);
+        let mut reversed=all.clone(); reversed.reverse();
+        assert_eq!(primary_antigravity(&reversed),primary);
+        let only_other:Vec<_>=all.iter().filter(|w|w.group.as_deref()!=Some("Gemini Models")).cloned().collect();
+        assert!(primary_antigravity(&only_other).is_empty());
+        let mut partial=all.clone(); partial.retain(|w| w.group.as_deref()!=Some("Gemini Models")||w.duration_minutes==Some(300));
+        assert_eq!(primary_antigravity(&partial).len(),1);
+        let mut ambiguous=all.clone(); let mut duplicate=primary[1].clone(); duplicate.remaining=90.; ambiguous.push(duplicate);
+        assert_eq!(primary_antigravity(&ambiguous),vec![primary[0].clone()]);
+        for bad in [Quota{reset_unknown:true,..primary[1].clone()},Quota{reset_at:f64::NAN,..primary[1].clone()},Quota{observed_at:f64::NAN,..primary[1].clone()},Quota{reset_at:0.,..primary[1].clone()},Quota{observed_at:0.,..primary[1].clone()}] {
+            assert_eq!(primary_antigravity(&[primary[0].clone(),bad]),vec![primary[0].clone()]);
+        }
+        let mut legacy=primary.clone(); for w in &mut legacy {w.group=Some("Gemini".into());}
+        assert_eq!(primary_antigravity(&legacy),primary);
+        let mut mixed=partial.clone(); mixed.extend(legacy);
+        assert_eq!(primary_antigravity(&mixed),vec![primary[0].clone()]);
+        let cli=parse_antigravity(&json!({"quota":{
+            "gemini-weekly":{"remaining_fraction":1.,"reset_in_seconds":500000},
+            "gemini-5h":{"remaining_fraction":1.,"reset_in_seconds":7000},
+            "3p-weekly":{"remaining_fraction":0.5,"reset_in_seconds":600000}
+        }}),at);
+        assert_eq!(primary_antigravity(&cli),primary);
     }
 
     #[test]

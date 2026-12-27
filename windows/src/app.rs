@@ -331,7 +331,7 @@ impl App {
         let state = match &options.state {
             Some(file) => read_json(file),
             None if options.demo => Some(demo(now)),
-            None => read_json(&state_file()),
+            None => read_json::<State>(&state_file()).map(|s|s.with_primary_antigravity(when::now())),
         };
         Self {
             main,
@@ -417,7 +417,7 @@ impl App {
         if child.wait().is_ok_and(|status| status.success()) {
             self.failure = None;
             let old = self.state.take();
-            self.state = read_json(&state_file());
+            self.state = read_json::<State>(&state_file()).map(|s|s.with_primary_antigravity(when::now()));
             let shares = |s: &Option<State>| -> Vec<(String, f64)> {
                 s.iter().flat_map(|s| &s.providers).flat_map(|p| &p.windows).map(|w| (w.id.clone(), w.used)).collect()
             };

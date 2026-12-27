@@ -213,7 +213,7 @@ final class Model {
 
     private func load() {
         if let data = try? Data(contentsOf: source), let decoded = try? JSONDecoder().decode(Snapshot.self, from: data) {
-            snapshot = decoded
+            snapshot = decoded.primaryScoped(now: (pretendDate ?? Date()).timeIntervalSince1970 * 1000)
             if still { failure = decoded.failure }
         }
     }

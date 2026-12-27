@@ -27,7 +27,7 @@ export function parseUsageStatus(raw,now=Date.now()){
  for(const [key,id] of Object.entries(map)){const a=raw.agents?.[key];if(!a?.available)continue;const at=epochMs(a.updated_at);if(!at||at>now+60000)continue;const windows=[];
   const groups=id==='antigravity'&&Array.isArray(a.groups)?a.groups.map(g=>({...g,group:g.name??g.label??g.id??'group'})):[a];
   for(const g of groups)for(const [k,minutes,label] of [['five_hour',300,'5h'],['seven_day',10080,'7d']]){const w=g[k];const wid=id==='claude'?`claude:${k}`:id==='codex'?`codex:${minutes}`:`antigravity:${g.group}:${label}`;const q=windowOf({id:wid,label,used:w?.used_percent,reset:w?.resets_at,duration:minutes,at});if(q&&q.resetAt>now)windows.push({...q,...(g.group?{group:g.group}:{})});}
-  if(windows.length)out[id]={id,name:id==='claude'?'Claude Code':id==='codex'?'Codex':'Antigravity',status:now-at>15*60000?'stale':'live',windows,source:'local snapshot'};
+  if(windows.length||(id==='antigravity'&&Array.isArray(a.groups)))out[id]={id,name:id==='claude'?'Claude Code':id==='codex'?'Codex':'Antigravity',status:!windows.length?'unavailable':now-at>15*60000?'stale':'live',windows,source:'local snapshot',...(id==='antigravity'?{observedAt:at}:{})};
  }return out;
 }
 // Bounded, local-only recent Codex telemetry; never persists conversation text.

@@ -1,3 +1,4 @@
+import {geminiWindowId} from './antigravity-pool.mjs';
 import { HOUR, epochMs } from './core.mjs';
 import { freshQuota, planningRisk, depleting } from './advice.mjs';
 
@@ -142,6 +143,10 @@ export function detectEvents({ providers, announcements, baseline, events = [], 
   for (const p of providers) {
     const old = baseline?.[p.id];
     const current = (next[p.id] ??= { windows: {} });
+    if(p.id==='antigravity'&&p.primaryObservedAt>0){
+      const ids=new Set(p.windows.map(w=>w.id));
+      for(const id of Object.keys(current.windows))if(!ids.has(id))delete current.windows[id];
+    }
     const { latest = null, card = null, scheduled } = announcements?.[p.id] ?? {};
     const add = (kind, extra = {}) => found.push({ id: `${p.id}:${kind}:${now}`, provider: p.id, kind, at: now, ...extra });
     const main = longest(p.windows);
@@ -175,7 +180,7 @@ export function detectEvents({ providers, announcements, baseline, events = [], 
       else if (announced) { kind = 'announced'; current.explainedBy = latest.id; }
       else if (card && old.usedCard !== card.id) { kind = 'card-likely'; current.usedCard = card.id; }
       add(kind, {
-        durationMinutes: w.durationMinutes, from: before.remaining, to: w.remaining,
+        durationMinutes: w.durationMinutes, ...(p.id==='antigravity'&&geminiWindowId(w.id)?{windowId:w.id,windowResetAt:w.resetAt}:{}), from: before.remaining, to: w.remaining,
         budgetFrom: before.budget, budgetTo: budgetOf(w),
       });
       delete current.scheduled;

@@ -8,7 +8,7 @@ const w=(remaining,more={})=>({id:'w',remaining,resetAt:now+10080*min,observedAt
 const p=(id,windows,more={})=>({id,status:'live',windows,...more});
 const pick=(providers,at=now)=>strategyAdvice(providers,at)[0].suggestion?.provider ?? null;
 test('advice is based on minimum of all fresh candidate windows, never assumed task cost',()=>{
- const source=p('codex',[w(15)]), claude=p('claude',[w(90),w(40)]), anti=p('antigravity',[w(80),w(50)]);
+ const source=p('codex',[w(15)]), claude=p('claude',[w(90),w(40)]), anti=p('antigravity',[w(80,{durationMinutes:300}),w(50)]);
  assert.equal(pick([source,claude,anti]),'antigravity');
  assert.equal(pick([source,claude,p('gemini',[w(100),w(39.999)])]),'claude');
  assert.equal(pick([source,p('gemini',[w(39)])]),null);

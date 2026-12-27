@@ -22,7 +22,8 @@ function providers(state, at, scheduled = {}) {
     const history = burn ? [4, 2, 1].map(h => ({ ...windows[0], used: windows[0].used - h * burn, observedAt: now - h * HOUR })) : [];
     const banked = cards == null ? undefined : { availableCount: cards, details: expires ? [{ expiresAt: expires }] : [] };
     const bankPlan = banked ? bankedPlan(windows.find(w => w.durationMinutes === 10080), banked, history, at) : null;
-    return { id, name: names[id], status, banked, windows: providerPlan(windows, history, at), bankPlan, publicCard: card ? { expiresAt: card } : null, scheduledReset: scheduled[id] ?? null };
+    const quota = id==='antigravity'?windows.map(w=>w.group?w:{...w,id:'antigravity:Gemini Models:'+w.label,group:'Gemini Models'}):windows;
+    return { id, name: names[id], status, banked, windows: providerPlan(quota, history, at), bankPlan, publicCard: card ? { expiresAt: card } : null, scheduledReset: scheduled[id] ?? null };
   });
 }
 

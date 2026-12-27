@@ -29,6 +29,7 @@ pub fn suggestion<'a>(current: &Provider, providers: &'a [Provider], omit: &str,
     let score=|p: &Provider| p.windows.iter().map(|w| w.remaining).fold(100.0,f64::min);
     providers.iter().filter(|p|
         p.id != current.id && p.id != omit && p.status=="live" && !p.windows.is_empty() &&
+        (p.id!="antigravity" || [300,10080].into_iter().all(|n|p.windows.iter().any(|w|w.duration_minutes==Some(n)))) &&
         p.windows.iter().all(|w| fresh(w,now) && !w.reset_unknown && w.remaining >= 40.0 && !depleting(w,now,false)))
         .max_by(|a,b| score(a).total_cmp(&score(b)).then_with(|| b.id.cmp(&a.id)))
         .map(|p| p.id.as_str())
@@ -84,8 +85,13 @@ mod tests {
     fn alternatives_use_only_all_fresh_visible_windows_and_minimum() {
         let source=provider("codex",&[15.0]);
         let mut other=[provider("claude",&[90.0,40.0]),provider("antigravity",&[80.0,50.0]),provider("gemini",&[100.0,39.0])];
+        other[1].windows[0].duration_minutes=Some(300);
+        for w in &mut other[1].windows {w.group=Some("Gemini Models".into());}
         assert_eq!(suggestion(&source,&other,"",NOW),Some("antigravity"));
         assert_eq!(suggestion(&source,&other,"antigravity",NOW),Some("claude"));
+        let mut incomplete=other.clone();
+        incomplete[1].windows.pop();
+        assert_eq!(suggestion(&source,&incomplete,"",NOW),Some("claude"));
         other[1].windows[1].observed_at-=15.0*MINUTE;
         other[0].windows[0].reset_unknown=true;
         assert_eq!(suggestion(&source,&other,"",NOW),None);

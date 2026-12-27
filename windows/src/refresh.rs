@@ -35,6 +35,26 @@ pub struct State {
     pub provider: Option<String>,
 }
 
+impl State {
+    /// Older installed versions persisted all pools. Sanitize that snapshot before the
+    /// widget or any queued notifications can use the wrong pool.
+    pub fn with_primary_antigravity(mut self, now:f64) -> Self {
+        for p in &mut self.providers {
+            if p.id != "antigravity" {continue;}
+            p.primary_observed_at=p.primary_observed_at.or_else(||p.windows.iter().map(|w|w.observed_at).filter(|t|t.is_finite()&&*t>0.).max_by(f64::total_cmp));
+            let selected=sources::primary_antigravity(&p.windows);
+            p.windows=selected;
+            if p.windows.is_empty() {p.status="unavailable".into();}
+            else if p.status=="stale" || p.windows.iter().any(|w|w.reset_at<=now||w.observed_at>now||now-w.observed_at>=15.*MINUTE) {p.status="stale".into();}
+            // Legacy account events without identity may belong to the secondary pool.
+            self.events.retain(|e|e.provider!="antigravity" ||
+                matches!(e.kind.as_str(),"announcement"|"scheduled"|"schedule-missed"|"schedule-cancelled"|"card-announced"|"public-card-expiring") ||
+                e.window_id.as_deref().is_some_and(sources::primary_antigravity_id));
+        }
+        self
+    }
+}
+
 pub fn state_file() -> PathBuf {
     data_dir().join("state.json")
 }
@@ -46,14 +66,31 @@ pub struct Readings {
 }
 
 pub fn assemble(readings: Readings, previous: Option<State>, history: &[Quota], now: f64) -> State {
-    let previous = previous.unwrap_or_default();
+    let previous = previous.unwrap_or_default().with_primary_antigravity(now);
     let Readings { mut providers, feeds } = readings;
     for p in &mut providers {
         let old = previous.providers.iter().find(|x| x.id == p.id);
-        if let Some(o) = old.filter(|o| sources::latest_open(&o.windows, now) > sources::latest_open(&p.windows, now)) {
-            p.status = "stale".into();
-            p.banked = None;
-            p.windows = o.windows.iter().filter(|w| w.reset_at > now).cloned().collect();
+        let evidence=|p:&Provider| {
+            let open=sources::latest_open(&p.windows,now);
+            if p.id=="antigravity" {p.primary_observed_at.filter(|t|t.is_finite()&&*t>0.&&*t<=now+MINUTE).unwrap_or(open).max(open)} else {open}
+        };
+        let current_evidence=evidence(p);
+        let carried=old.filter(|o| {
+            // A previous confirmed absence carries evidence, but an expired positive window does not.
+            let at=if o.id=="antigravity" && !o.windows.is_empty() {sources::latest_open(&o.windows,now)} else {evidence(o)};
+            at>current_evidence
+        });
+        if let Some(o)=carried {
+            p.status="stale".into();
+            p.banked=None;
+            p.windows=o.windows.iter().filter(|w|w.reset_at>now).cloned().collect();
+            p.primary_observed_at=o.primary_observed_at;
+        }
+        if p.id=="antigravity" {
+            let at=carried.map_or(current_evidence,evidence);
+            p.primary_observed_at=Some(at).filter(|at|*at>0.);
+            p.windows=sources::primary_antigravity(&p.windows);
+            p.status=if p.windows.is_empty() {"unavailable"} else if carried.is_some()||p.windows.iter().any(|w|now-w.observed_at>=15.*MINUTE) {"stale"} else {"live"}.into();
         }
         if p.id == "codex" && p.status == "live" {
             let weekly = p.windows.iter().find(|w| w.duration_minutes == Some(10080));
@@ -146,6 +183,7 @@ pub fn run(fetch: Fetch, query_gemini: bool) -> std::io::Result<()> {
     let history_file = data_dir().join("history.json");
     let mut history: Vec<Quota> = read_json(&history_file).unwrap_or_default();
     let before = history.clone();
+    history.retain(|w|!w.id.starts_with("antigravity:")||sources::primary_antigravity_id(&w.id));
     history.extend(recent);
     let mut state = assemble(Readings { providers, feeds }, previous, &history, now);
     state.announced_at = if is_due { now } else { asked_at };
@@ -174,7 +212,7 @@ pub fn demo(now: f64) -> State {
     let providers = vec![
         provider("codex", "live", window("codex:10080", "7d", 62.0, 60.0, 10080).into_iter().collect()),
         provider("claude", "live", [window("claude:five_hour", "5h", 22.0, 3.1, 300), window("claude:seven_day", "7d", 51.0, 56.0, 10080)].into_iter().flatten().collect()),
-        provider("antigravity", "live", [window("anti:5h", "5h", 18.0, 4.4, 300), window("anti:7d", "7d", 3.0, 164.0, 10080)].into_iter().flatten().collect()),
+        provider("antigravity", "live", [window("antigravity:Gemini Models:5h", "5h", 18.0, 4.4, 300), window("antigravity:Gemini Models:7d", "7d", 3.0, 164.0, 10080)].into_iter().flatten().map(|mut w| {w.group=Some("Gemini Models".into()); w}).collect()),
     ];
     let mut state = assemble(Readings { providers, feeds: Feeds::new() }, None, &[], now);
     state.events.push(Event {
@@ -195,6 +233,42 @@ pub fn demo(now: f64) -> State {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn antigravity_provider_boundary_does_not_inherit_other_pool() {
+        let now=1_798_122_000_000.;
+        let raw=|at,left,group| sources::provider("antigravity","live",sources::parse_antigravity(
+            &serde_json::json!({"response":{"groups":[{"displayName":group,"buckets":[
+                {"window":"5h","remainingFraction":left,"resetAt":now+7000000.},
+                {"window":"weekly","remainingFraction":left,"resetAt":now+500000000.}]}]}}),at));
+        let combine=|primary,other| {
+            let mut p:Provider=primary;
+            let other:Provider=other;
+            p.windows.extend(other.windows);
+            p
+        };
+        let first=assemble(Readings{providers:vec![combine(raw(now-1000.,1.,"Gemini Models"),raw(now-1000.,0.5,"Claude and GPT Models"))],feeds:Feeds::new()},None,&[],now);
+        assert_eq!(first.providers[0].windows.len(),2);
+        assert!(first.providers[0].windows.iter().all(|w|w.remaining==100.));
+        let next=assemble(Readings{providers:vec![combine(raw(now,1.,"Gemini Models"),raw(now,0.01,"Claude and GPT Models"))],feeds:Feeds::new()},Some(first.clone()),&[],now);
+        assert!(next.events.is_empty(),"secondary pool must not generate a warning");
+        let mut old_mixed=State{providers:vec![combine(raw(now-16.*MINUTE,1.,"Gemini Models"),raw(now,0.5,"Claude and GPT Models"))],..Default::default()};
+        old_mixed=old_mixed.with_primary_antigravity(now);
+        assert_eq!(old_mixed.providers[0].status,"stale");
+        assert!(old_mixed.providers[0].windows.iter().all(|w|w.remaining==100.));
+        let missing=assemble(Readings{providers:vec![raw(now,0.5,"Claude and GPT Models")],feeds:Feeds::new()},Some(first.clone()),&[],now);
+        assert!(missing.providers[0].windows.is_empty());
+        assert_eq!(missing.providers[0].status,"unavailable");
+        let mut explicit_empty=sources::provider("antigravity","unavailable",vec![]);
+        explicit_empty.primary_observed_at=Some(now);
+        let confirmed=assemble(Readings{providers:vec![explicit_empty],feeds:Feeds::new()},Some(first.clone()),&[],now);
+        assert!(confirmed.providers[0].windows.is_empty());
+        let transient=assemble(Readings{providers:vec![sources::provider("antigravity","unavailable",vec![])],feeds:Feeds::new()},Some(confirmed),&[],now+MINUTE);
+        assert!(transient.providers[0].windows.is_empty(),"negative evidence survives refresh");
+        let stale=assemble(Readings{providers:vec![sources::provider("antigravity","unavailable",vec![])],feeds:Feeds::new()},Some(first),&[],now);
+        assert_eq!(stale.providers[0].status,"stale");
+        assert_eq!(stale.providers[0].windows.len(),2);
+    }
 
     #[test]
     fn slow_and_broken_pages_hold_nothing_up() {
@@ -224,13 +298,14 @@ mod tests {
         for id in ["codex", "claude", "antigravity"] {
             for until in [-1.0, 0.0, 1.0, HOUR] {
                 let source = |used, at, reset| {
-                    let w = Quota::new(id.into(), "7d", Some(used), Some(reset), Some(10080), at).unwrap();
+                    let mut w = Quota::new(id.into(), "7d", Some(used), Some(reset), Some(10080), at).unwrap();
+                    if id=="antigravity" {w.id="antigravity:Gemini Models:7d".into();w.group=Some("Gemini Models".into());}
                     Readings { providers: vec![provider(id, "live", vec![w])], feeds: Feeds::new() }
                 };
                 let previous = assemble(source(25.0, now - HOUR, now + until), None, &[], now - HOUR);
                 let result = assemble(source(90.0, now - HOUR - 1.0, now + HOUR), Some(previous), &[], now);
                 let p = &result.providers[0];
-                assert_eq!((p.windows[0].remaining, p.status.as_str()), if until > 0.0 { (75.0, "stale") } else { (10.0, "live") });
+                assert_eq!((p.windows[0].remaining, p.status.as_str()), if until > 0.0 { (75.0, "stale") } else { (10.0, if id=="antigravity" {"stale"}else{"live"}) });
             }
         }
     }

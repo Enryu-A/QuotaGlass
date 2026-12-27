@@ -87,7 +87,7 @@ test('local refresh reads three providers with no network or child tools when th
  fs.writeFileSync(history,JSON.stringify([{...saved[0],observedAt:now-13*3600000},...saved]));
  refresh();
  assert.deepEqual(JSON.parse(fs.readFileSync(history)),saved);
- assert.deepEqual(live.map(p=>p.windows.map(w=>w.remaining)),[[58],[76],[40,70]]);
+ assert.deepEqual(live.map(p=>p.windows.map(w=>w.remaining)),[[58],[76],[40]]);
  fs.unlinkSync(path.join(home,'antigravity-status.json'));
  const old=refresh()[2];
  assert.equal(old.status,'stale');
@@ -162,12 +162,12 @@ test('newer valid readings survive fallback until the exact deadline', async ()=
  const {enrichProviders}=await import('../src/core.mjs');
  const now=Date.now();
  for(const id of ['codex','claude','antigravity'])for(const age of [1,60000,3600000])for(const until of [-1,0,1,60000]){
-  const window={id,label:'7d',used:25,remaining:75,observedAt:now-age,resetAt:now+until};
+  const window={id:id==='antigravity'?'antigravity:Gemini Models:7d':id,...(id==='antigravity'?{group:'Gemini Models',durationMinutes:10080}:{}),label:'7d',used:25,remaining:75,observedAt:now-age,resetAt:now+until};
   const previous={providers:[{id,windows:[window]}]};
   const source={id,status:'live',windows:[{...window,used:90,remaining:10,observedAt:now-age-1,resetAt:now+60000}]};
   const [p]=enrichProviders([source],previous,[],now);
   assert.equal(p.windows[0].remaining,until>0?75:10);
-  assert.equal(p.status,until>0?'stale':'live');
+  assert.equal(p.status,until>0||id==='antigravity'&&age>=15*60000?'stale':'live');
  }
 });
 

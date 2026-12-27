@@ -1,3 +1,4 @@
+import {primaryAntigravityWindows} from './antigravity-pool.mjs';
 export const HOUR=3600000;
 const clamp=(x,a,b)=>Math.max(a,Math.min(b,x));
 const finite=x=>typeof x==='number'&&Number.isFinite(x);
@@ -89,11 +90,21 @@ export function providerPlan(windows,history,now){return windows.map(w=>({...w,p
 // The actual refresh entry point uses this pure function. Neither announcements nor
 // credit redemption reminders can become an input to a spending forecast.
 export function enrichProviders(providers,previous,history,now){return providers.map(p=>{
+ const anti=p.id==='antigravity'&&p.status!=='demo';
+ if(anti){
+  const windows=primaryAntigravityWindows(p.windows);
+  p={...p,windows,status:!windows.length?'unavailable':p.status==='stale'?'stale':windows.some(w=>now-w.observedAt>=15*60000)?'stale':p.status};
+ }
  let what=p;
  const old=previous?.providers?.find(x=>x.id===p.id);
+ if(anti&&old?.primaryObservedAt>(p.primaryObservedAt??0)&&!old.windows?.length){
+  p={...p,primaryObservedAt:old.primaryObservedAt,windows:[],status:'unavailable'};
+  what=p;
+ }
  const newest=rows=>rows.reduce((t,w)=>Math.max(t,w.observedAt),0);
- const kept=old?.windows?.filter(w=>w.resetAt>now&&w.observedAt<=now+60000);
- if(kept?.length&&newest(kept)>newest(p.windows)){
+ let kept=old?.windows?.filter(w=>w.resetAt>now&&w.observedAt<=now+60000);
+ if(anti)kept=primaryAntigravityWindows(kept);
+ if(kept?.length&&newest(kept)>Math.max(newest(p.windows),anti?(p.primaryObservedAt??0):0)){
   what={...p,banked:null,status:'stale',windows:kept.map(({plan,...w})=>w)};
  }
  const bank=p.id==='codex'&&what.status==='live'?bankedPlan(what.windows.find(w=>w.durationMinutes===10080),what.banked,history,now):null;

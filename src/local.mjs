@@ -1,3 +1,4 @@
+import {primaryAntigravityWindows,antigravityQuotaResponse} from './antigravity-pool.mjs';
 import {desktopPause,desktopQuota} from './antigravity.mjs';
 import fs from 'node:fs';import path from 'node:path';import os from 'node:os';import {windowOf,epochMs} from './core.mjs';import {readJSON,atomicJSON,dataDir,parseCodex,parseBanked,parseAntigravity,parseClaude,parseUsageStatus,recentCodexHistory} from './adapters.mjs';
 const home=os.homedir();
@@ -45,11 +46,15 @@ function agyCache(cache){
  });
 }
 
+function cacheSource(cache){
+ return Array.isArray(cache?.groups)?{windows:agyCache(cache),observedAt:epochMs(cache.fetched_at)}:null;
+}
+
 async function readAntigravity(now,select,cli,cache){
  const file=path.join(dataDir(),'antigravity-desktop.json');
  const saved=readJSON(file)??{};
- const pick=windows=>select('antigravity','Antigravity',cli,cache,windows);
- const current=pick(saved.windows);
+ const pick=(windows,observedAt)=>select('antigravity','Antigravity',cli,cache,{windows,observedAt});
+ const current=pick(saved.windows,saved.observedAt);
  if(now-saved.attemptedAt<desktopPause)return current;
  // Save the attempt before touching the hub. Failures and restarts share the same pause.
  try{
@@ -61,14 +66,14 @@ async function readAntigravity(now,select,cli,cache){
    fs.closeSync(fs.openSync(lock,'wx',0o600));
    try{
     if(now-readJSON(file)?.attemptedAt<desktopPause)return false;
-    atomicJSON(file,{attemptedAt:now,windows:saved.windows??[]});
+    atomicJSON(file,{attemptedAt:now,windows:saved.windows??[],observedAt:saved.observedAt});
     return true;
    }finally{fs.unlinkSync(lock);}
   });
   const windows=parseAntigravity(raw,now).filter(w=>w.resetAt>now);
-  if(windows.length){
-   atomicJSON(file,{attemptedAt:now,windows});
-   return pick(windows);
+  if(antigravityQuotaResponse(raw)){
+   atomicJSON(file,{attemptedAt:now,windows,observedAt:now});
+   return pick(windows,now);
   }
  }catch{}
  return current;
@@ -84,18 +89,25 @@ export async function readProviders(now=Date.now(),recent=recentCodexHistory(now
  const latest=recent.reduce((t,w)=>w.resetAt>now?Math.max(t,w.observedAt):t,0);
  function select(id,name,...sources){
   let windows=[],time=0;
-  for(const rows of [...sources,snapshot[id]?.windows]){
+  const candidates=[...sources,id==='antigravity'?snapshot[id]:snapshot[id]?.windows];
+  for(const source of candidates){
+   const rows=Array.isArray(source)?source:source?.windows;
    if(!Array.isArray(rows))continue;
    const valid=rows.filter(w=>w?.resetAt>now&&w.observedAt>0&&w.observedAt<=now+60000);
-   const updated=valid.reduce((t,w)=>Math.max(t,w.observedAt),0);
+   let updated=valid.reduce((t,w)=>Math.max(t,w.observedAt),0);
+   if(id==='antigravity'&&Number.isFinite(source?.observedAt)&&source.observedAt>0&&source.observedAt<=now+60000)
+    updated=Math.max(updated,source.observedAt);
    if(updated>time){windows=valid;time=updated;}
   }
-  const status=!time?'unavailable':windows.some(w=>now-w.observedAt>=15*60000)?'stale':'live';
-  return {id,name,status,windows};
+  // Select the newest source first, then the target pool. A fresh response
+  // containing only another pool cannot resurrect an older Gemini reading.
+  if(id==='antigravity')windows=primaryAntigravityWindows(windows);
+  const status=!windows.length?'unavailable':windows.some(w=>now-w.observedAt>=15*60000)?'stale':'live';
+  return {id,name,status,windows,...(id==='antigravity'&&time?{primaryObservedAt:time}:{})};
  }
  const account=select('codex','Codex',[...new Map(recent.filter(w=>w.observedAt===latest).map(w=>[w.id,w])).values()],parseCodex(codex,epochMs(codex?.observedAt)));
  if(account.status==='live'&&account.windows[0].observedAt===epochMs(codex?.observedAt))account.banked=parseBanked(codex);
  return [account,
   select('claude','Claude Code',saved?.windows,parseClaude(hook,epochMs(hook?._received_at_ts)),...await claudeDesktop()),
-  await readAntigravity(now,select,anti?.windows,agyCache(readJSON(path.join(usage,'agy_quota_cache.json'))))];
+  await readAntigravity(now,select,anti,cacheSource(readJSON(path.join(usage,'agy_quota_cache.json'))))];
 }

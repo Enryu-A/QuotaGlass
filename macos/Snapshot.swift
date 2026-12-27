@@ -21,6 +21,7 @@ struct Quota: Decodable, Identifiable {
     var observedAt: Double?
     let durationMinutes: Int?
     let group: String?
+    var resetUnknown: Bool?
     let plan: Plan?
     var dailyPace: DailyPace?
 
@@ -55,6 +56,45 @@ struct Provider: Decodable, Identifiable {
     var scheduledReset: Double?
     var announcementScenario: AnnouncementScenario?
     var suggestion: Suggestion?
+}
+
+/// v0.6.11 snapshots may persist both Antigravity account pools. The view
+/// must never show a secondary pool while waiting for the first new refresh.
+private func geminiPool(_ w: Quota) -> String {
+    if let group = w.group, !group.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+        return group.split(whereSeparator: { $0.isWhitespace }).joined(separator: " ").lowercased()
+    }
+    let parts = w.id.split(separator: ":").map(String.init)
+    guard parts.count == 3, parts[0] == "antigravity", ["5h", "7d"].contains(parts[2]) else { return "" }
+    return parts[1].lowercased()
+}
+
+private func primaryWindows(_ windows: [Quota]) -> [Quota] {
+    let primary = windows.filter { geminiPool($0) == "gemini models" }
+    let candidates = primary.isEmpty ? windows.filter { geminiPool($0) == "gemini" } : primary
+    return [300, 10080].compactMap { duration in
+        let same = candidates.filter { $0.durationMinutes == duration && (0...100).contains($0.remaining) && $0.resetUnknown != true && $0.resetAt.isFinite && $0.resetAt > 0 && ($0.observedAt.map { $0.isFinite && $0 > 0 } ?? false) }
+        guard let first = same.first, same.allSatisfy({ $0.remaining == first.remaining && $0.resetAt == first.resetAt }) else { return nil }
+        return same.max { ($0.observedAt ?? 0) < ($1.observedAt ?? 0) }
+    }
+}
+
+private func primaryQuotaEvent(_ event: QuotaEvent) -> Bool {
+    if event.provider != "antigravity" { return true }
+    if ["announcement","scheduled","schedule-missed","schedule-cancelled","card-announced","public-card-expiring"].contains(event.kind) { return true }
+    guard let id = event.windowId else { return false }
+    return id.range(of: #"^antigravity:Gemini(?: Models)?:(?:5h|7d)$"#, options: [.regularExpression, .caseInsensitive]) != nil
+}
+
+extension Provider {
+    func primaryScoped(now: Double) -> Provider {
+        guard id == "antigravity", status != "demo" else { return self }
+        let selected = primaryWindows(windows)
+        let unchanged = selected.count == windows.count && Set(selected.map(\.id)) == Set(windows.map(\.id))
+        let state = selected.isEmpty ? "unavailable" : status == "stale" || selected.contains { $0.resetAt <= now || ($0.observedAt ?? 0) > now || now - ($0.observedAt ?? 0) >= 15*60000 } ? "stale" : status
+        return Provider(id: id, name: name, status: state, windows: selected, bankPlan: bankPlan, publicCard: publicCard,
+                        scheduledReset: scheduledReset, announcementScenario: announcementScenario, suggestion: unchanged ? suggestion : nil)
+    }
 }
 
 struct PublicCard: Decodable { let expiresAt: Double? }
@@ -163,8 +203,8 @@ struct Snapshot: Decodable {
 
     /// Revalidate the exact quota window and cycle, then render current values rather than a frozen message.
     func currentNotice(_ event: QuotaEvent, now: Double) -> QuotaEvent? {
-        guard event.isMajorNotice, event.at <= now, event.at > now - 6 * 3600000 else { return nil }
-        let provider = providers.first { $0.id == event.provider && $0.status == "live" }
+        guard primaryQuotaEvent(event), event.isMajorNotice, event.at <= now, event.at > now - 6 * 3600000 else { return nil }
+        let provider = providers.first { $0.id == event.provider && $0.status == "live" }?.primaryScoped(now: now)
         let fresh = provider?.windows.filter { window in
             guard let observed = window.observedAt else { return false }
             return observed <= now && now - observed < 15 * 60000 && window.resetAt > now &&
@@ -201,6 +241,20 @@ struct Snapshot: Decodable {
         }
     }
 
+    func primaryScoped(now: Double) -> Snapshot {
+        let scoped = providers.map { $0.primaryScoped(now: now) }
+        let anti = scoped.first { $0.id == "antigravity" }
+        let original = providers.first { $0.id == "antigravity" }
+        let migrated = anti?.windows.count != original?.windows.count
+        let eligible = anti?.status == "live" && Set(anti?.windows.compactMap(\.durationMinutes) ?? []).isSuperset(of: [300,10080])
+        let clean = scoped.map { p -> Provider in
+            var result = p
+            if p.suggestion?.provider == "antigravity" && (migrated || !eligible) { result.suggestion = nil }
+            return result
+        }
+        return Snapshot(updatedAt: updatedAt, providers: clean, events: events?.filter(primaryQuotaEvent), resetSignal: resetSignal, failure: failure)
+    }
+
     static var directory: URL? {
         // A widget runs in a sandbox, where its default home is the container.
         guard let account = getpwuid(getuid()), let home = account.pointee.pw_dir else { return nil }
@@ -210,7 +264,7 @@ struct Snapshot: Decodable {
 
     static func load() -> Snapshot? {
         guard let directory, let data = try? Data(contentsOf: directory.appendingPathComponent("state.json")) else { return nil }
-        return try? JSONDecoder().decode(Snapshot.self, from: data)
+        return try? JSONDecoder().decode(Snapshot.self, from: data).primaryScoped(now: Date().timeIntervalSince1970 * 1000)
     }
 }
 
@@ -315,7 +369,9 @@ struct Reading: Identifiable {
     let windows: [Line]
     let notes: [Line]
 
-    init(_ provider: Provider, event: QuotaEvent?, now: Double) {
+    init(_ input: Provider, event inputEvent: QuotaEvent?, now: Double) {
+        let provider = input.primaryScoped(now: now)
+        let event = inputEvent.flatMap { primaryQuotaEvent($0) ? $0 : nil }
         id = provider.id
         name = provider.id == "claude" ? "Claude" : provider.name
         isStale = provider.status == "stale"
@@ -348,7 +404,7 @@ struct Reading: Identifiable {
             hands: hands.isEmpty
                 ? [Hand(
                     id: provider.id, remaining: nil, value: "—", title: shortName,
-                    caption: provider.windows.isEmpty ? "未连接" : "等待更新"
+                    caption: provider.windows.isEmpty ? (provider.id == "antigravity" ? "额度未知" : "未连接") : "等待更新"
                 )]
                 : [shorter, hands.last].compactMap { $0 },
             isStale: isStale
@@ -432,7 +488,7 @@ struct Reading: Identifiable {
     private static let connectHint = [
         "codex": "使用 Codex 后读取本机记录",
         "claude": "接上 Claude Code 状态栏后显示",
-        "antigravity": "打开 Antigravity 桌面版后刷新",
+        "antigravity": "Gemini Models 额度未知，请打开 Antigravity 刷新",
     ]
 }
 

@@ -15,6 +15,10 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - run: npm test
+      - name: Antigravity primary quota pool regression
+        run: |
+          swiftc macos/Snapshot.swift macos/tests/antigravity_pool.swift -o "$RUNNER_TEMP/antigravity-pool"
+          "$RUNNER_TEMP/antigravity-pool"
       - run: ./macos/build.sh
       - run: |
           codesign --verify --strict build/QuotaGlass.app

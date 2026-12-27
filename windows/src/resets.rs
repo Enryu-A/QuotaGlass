@@ -43,6 +43,8 @@ pub struct Provider {
     pub name: String,
     pub status: String,
     pub windows: Vec<Quota>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub primary_observed_at: Option<f64>,
     #[serde(skip)]
     pub banked: Option<Banked>,
     pub bank_plan: Option<BankPlan>,
@@ -274,6 +276,9 @@ pub fn detect_events(
     for p in providers {
         let old = baseline.and_then(|b| b.get(&p.id));
         let current = next.entry(p.id.clone()).or_default();
+        if p.id=="antigravity" && p.primary_observed_at.is_some() {
+            current.windows.retain(|id,_|p.windows.iter().any(|w| &w.id==id));
+        }
         let feed = feeds.and_then(|f| f.get(&p.id));
         let latest = feed.and_then(|f| f.latest.as_ref());
         let card = feed.and_then(|f| f.card.as_ref());
@@ -329,6 +334,8 @@ pub fn detect_events(
                 };
                 found.push(Event {
                     duration_minutes: w.duration_minutes,
+                    window_id: (p.id=="antigravity" && crate::sources::primary_antigravity_id(&w.id)).then(||w.id.clone()),
+                    window_reset_at: (p.id=="antigravity" && crate::sources::primary_antigravity_id(&w.id)).then_some(w.reset_at),
                     from: Some(before.remaining),
                     to: Some(w.remaining),
                     budget_from: before.budget,
