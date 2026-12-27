@@ -1,23 +1,47 @@
-# QuotaGlass
+<h1 align="center">QuotaGlass</h1>
 
-[中文](README.md)
+<p align="center"><strong>AI coding quota monitor · Plan your usage, keep your flow.</strong></p>
 
-A glass card for the desktop that shows how much of your Codex, Claude Code and Antigravity allowance is left, when it resets, and how much to spend today. No token or cost dashboard. The card's own text is Chinese.
+<p align="center">Codex · Claude Code · Antigravity · Gemini (Windows)</p>
 
-![Opening a detail, changing the layout and shaking the card](docs/card.webp)
+<p align="center">
+  <a href="https://github.com/Jay1023CN/QuotaGlass/releases/download/v0.6.10/QuotaGlass-Windows-x64.exe"><img src="docs/readme/download-windows.png" width="160" alt="Download Windows x64"></a>
+  &nbsp;
+  <a href="https://github.com/Jay1023CN/QuotaGlass/releases/download/v0.6.9/QuotaGlass-macOS-arm64.zip"><img src="docs/readme/download-macos.png" width="160" alt="Download macOS arm64"></a>
+</p>
 
-Filmed on macOS with made-up numbers.
+<p align="center"><a href="README.md">简体中文</a> · English · <a href="https://github.com/Jay1023CN/QuotaGlass/releases">All releases</a> · <a href="LICENSE">MIT</a></p>
 
-## Install
+![Real QuotaGlass dark-blue desktop card on macOS, with illustrative quota readings and expanded details](docs/readme/cover.png)
 
-Download [Windows v0.6.10](https://github.com/Jay1023CN/QuotaGlass/releases/tag/v0.6.10) or [macOS v0.6.9](https://github.com/Jay1023CN/QuotaGlass/releases/tag/v0.6.9). The separate Gemini dial and personal themes are Windows-only.
+<p align="center"><sub>Actual macOS interface · Sample quotas</sub></p>
 
-- **macOS 14+ (Apple silicon):** move `QuotaGlass.app` to Applications and open it. It is not notarized, so the first time allow it under System Settings → Privacy & Security. It needs Node.js 20 or later. To build it yourself, run `./macos/build.sh`.
-- **Windows 10/11 (x64):** run `QuotaGlass-Windows-x64.exe`. It needs neither Node.js nor .NET. To build it, run `cargo build --locked --release --bin QuotaGlass` in `windows/`.
+**Stop switching between apps to check your limits.** QuotaGlass is a quiet desktop widget for remaining allowance, reset countdowns and estimated daily usage planning, rather than a token or cost dashboard. The in-app interface is Chinese.
 
-Both look for a new release every 12 hours, download and check it in the background, and install it once the card has been idle for a minute. If the new version does not start, the old one comes back. The right-click menu switches this off.
+- **At a glance:** one ring for a weekly-only plan, two for independent weekly and five-hour windows.
+- **Plan ahead:** open a dial for reset time, estimated depletion and suggested daily allowance. An estimate is not a provider guarantee.
+- **At home on your desktop:** move, resize, customize and auto-update on macOS and Windows. Windows is a standalone EXE, with no Node.js or .NET runtime needed.
 
-## Use
+[Download & install](#download--install) · [In action](#in-action) · [Sources](#where-the-numbers-come-from) · [Privacy](#privacy) · [Development](#development)
+
+## Download & install
+
+Choose your platform. Windows and macOS have separate release versions; the separate Gemini dial and personal themes are Windows-only.
+
+- **macOS 14+ (Apple silicon)** · [v0.6.9 ZIP](https://github.com/Jay1023CN/QuotaGlass/releases/download/v0.6.9/QuotaGlass-macOS-arm64.zip): move `QuotaGlass.app` to Applications and open it. It is not notarized, so the first time allow it under System Settings → Privacy & Security. It needs Node.js 20 or later. To build it yourself, run `./macos/build.sh`.
+- **Windows 10/11 (x64)** · [v0.6.10 EXE](https://github.com/Jay1023CN/QuotaGlass/releases/download/v0.6.10/QuotaGlass-Windows-x64.exe): run `QuotaGlass-Windows-x64.exe`. It needs neither Node.js nor .NET. To build it, run `cargo build --locked --release --bin QuotaGlass` in `windows/`.
+
+Both look for a new release every 12 hours, download and check it in the background, and install it once the card has been idle for a minute. If the new version does not start, the old one comes back. The right-click menu switches this off or offers an immediate update. Keep the Windows executable in a writable folder so it can update itself. It is unsigned: if Windows SmartScreen appears, choose More info → Run anyway only after verifying the file came from this repository.
+
+To uninstall on Windows, disable startup in the right-click menu, exit QuotaGlass, and remove its EXE and `%LOCALAPPDATA%\QuotaGlass` folder. If you connected the Claude Code status line, remove that QuotaGlass statusLine entry from the Claude settings (do not remove an unrelated custom configuration).
+
+## In action
+
+![Actual macOS recording: opening details, changing layout and shaking the card](docs/card.webp)
+
+Recorded with sample quotas.
+
+### Use
 
 Each provider has one dial. The outer ring is the seven-day window, the inner one the five-hour window.
 
@@ -28,7 +52,13 @@ Each provider has one dial. The outer ring is the seven-day window, the inner on
 - **Escape** undoes whatever you are dragging.
 - **Right-click** for the background (purple, blue, orange or deep blue, and whether opening a dial changes it), glass, size, refresh, updates and opening at login.
 
+![Half-circle and large/small layouts](docs/layouts.webp)
+
+![Purple and deep-blue themes](docs/backgrounds.webp)
+
 **Personal themes (Windows)** — Right-click → 配色方案 for seven presets. Customize each dial’s color, change the size and color of the numbers, or select 桌面只显示圆环和数字 for a transparent background. Use 配色方案 → 保存当前外观到 to save up to three themes. Select a saved theme to restore it without moving, resizing or rearranging the card.
+
+![Windows card with expanded details](docs/windows.webp)
 
 When something changes, the menu bar or tray icon says what happened and why. A weekly reset gets confetti. On some days the rings dress up, and on any day you can shake the card.
 
@@ -48,6 +78,22 @@ Gemini has its own 5-hour and 7-day dial, separate from Antigravity’s Gemini m
 
 For the most reliable reading, open 设置 → 用量限额 in Gemini, then choose 刷新额度 (F5) in QuotaGlass. At startup or on manual refresh, QuotaGlass may open that page from an idle chat and try to return. It skips navigation if it detects a draft, attachment or reply in progress, or can’t find a link back. Timer and wake-up refreshes reuse unexpired readings with their original timestamps.
 
+## Privacy
+
+- No prompts are sent, and no telemetry is collected. Quota records remain on the device: macOS at `~/Library/Application Support/QuotaGlass`, Windows at `%LOCALAPPDATA%\QuotaGlass`. History is retained for approximately half a day.
+- Third-party reset announcements are reminders, not confirmed individual account refreshes. No credit is redeemed or counted in advance.
+
+## Resource use and known limitations
+
+| Platform | Package | Memory | Idle CPU |
+| --- | --- | --- | --- |
+| macOS | Around 0.2 MB | Around 19 MB | Near 0% |
+| Windows | Around 1.5 MB | 3–6 MB | 0% |
+
+These are historical measurements: Mac mini and an older build on GitHub Windows Server 2025. Animation may use more resources. Intel Mac has no package. Pre-macOS 26 falls back to ordinary blur; its appearance on real hardware has not been verified. Windows Server 2025 was tested with sample quotas; normal Windows 10/11, multi-monitor configurations and live signed-in providers still need validation.
+
+[Report a problem](https://github.com/Jay1023CN/QuotaGlass/issues). If it helps, consider starring the repository so you can find it again.
+
 ## Development
 
 `npm test` needs Node 20+ and no dependencies. `node tests/scenarios.mjs <folder>` writes every situation as a state file, and `QuotaGlass --state <file>` shows it without touching real data. `QUOTAGLASS_DATA_DIR` keeps test data apart. The workflows build both apps and photograph them on real desktops.
@@ -63,3 +109,6 @@ For the most reliable reading, open 设置 → 用量限额 in Gemini, then choo
 - [usage-planner](https://github.com/ItsOdeLeo/usage-planner), [RunoutBar](https://github.com/RobinVivant/RunoutBar), [Claude Code Usage Monitor](https://github.com/Maciek-roboblog/Claude-Code-Usage-Monitor) (prior art; no source transplanted)
 
 MIT for the original QuotaGlass code. Provider logos belong to their owners. The SVG files come from [Lobe Icons](https://github.com/lobehub/lobe-icons) (MIT). Third-party tools retain their separate licenses.
+---
+
+<p align="center"><a href="README.md">简体中文</a> · English · <a href="https://github.com/Jay1023CN/QuotaGlass/releases">All releases</a></p>

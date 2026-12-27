@@ -1,35 +1,59 @@
-# QuotaGlass
+<h1 align="center">QuotaGlass</h1>
 
-**放在桌面上的一张玻璃卡片，告诉你 Codex、Claude Code 和 Antigravity 还剩多少额度、多久后重置、今天用多少合适。** 支持 Mac 和 Windows。[English](README.en.md)
+<p align="center"><strong>AI 编程额度监控与每日用量规划</strong></p>
 
-![点开明细、切换三种排版、摇一摇卡片](docs/card.webp)
+<p align="center">Codex · Claude Code · Antigravity · Gemini（Windows）</p>
 
-（真实 macOS 上录制，额度是示例数字。）
+<p align="center">
+  <a href="https://github.com/Jay1023CN/QuotaGlass/releases/download/v0.6.10/QuotaGlass-Windows-x64.exe"><img src="docs/readme/download-windows.png" width="160" alt="下载 Windows x64"></a>
+  &nbsp;
+  <a href="https://github.com/Jay1023CN/QuotaGlass/releases/download/v0.6.9/QuotaGlass-macOS-arm64.zip"><img src="docs/readme/download-macos.png" width="160" alt="下载 macOS arm64"></a>
+</p>
 
-## 下载
+<p align="center">简体中文 · <a href="README.en.md">English</a> · <a href="https://github.com/Jay1023CN/QuotaGlass/releases">所有版本</a> · <a href="LICENSE">MIT</a></p>
 
-下载 [Windows v0.6.10](https://github.com/Jay1023CN/QuotaGlass/releases/tag/v0.6.10) 或 [Mac v0.6.9](https://github.com/Jay1023CN/QuotaGlass/releases/tag/v0.6.9)。Gemini 独立表盘和个人主题仅限 Windows。
+![QuotaGlass 的真实 macOS 深蓝玻璃卡片，展示 Codex、Claude Code、Antigravity 的圆环和已展开的额度明细](docs/readme/cover.png)
+
+<p align="center"><sub>真实 macOS 界面 · 示例额度</sub></p>
+
+**不用来回打开各家客户端查看额度。** 留在桌面上，一眼看到剩余比例、下一次重置和今日建议用量。把注意力还给正在做的事。
+
+- **一眼读懂：** 5 小时和 7 天额度各有刻度，只有单个周期就只显示一圈。
+- **提前规划：** 在原地展开倒计时、预计耗尽时间和今天建议最多再用多少；预测是估算，不是供应商承诺。
+- **桌面原生：** macOS 和 Windows 支持移动、缩放、换主题与自动更新；Windows 是单个 exe，不需要 Node.js 或 .NET。
+
+[下载安装](#下载安装) · [实际效果](#实际效果) · [额度来源](#额度从哪里来) · [隐私](#隐私) · [开发和测试](#自己编译)
+
+## 下载安装
+
+选择对应平台的安装包。当前 Windows 与 macOS 版本分别发布，Gemini 独立表盘和个人主题仅限 Windows。
 
 | | 文件 | 需要 |
 |---|---|---|
-| **Mac** | `QuotaGlass-macOS-arm64.zip` | Apple 芯片，macOS 14 以上，[Node.js](https://nodejs.org/) 20 以上 |
-| **Windows** | `QuotaGlass-Windows-x64.exe` | Windows 10 或 11，64 位 |
+| **Mac** | [v0.6.9 · ZIP](https://github.com/Jay1023CN/QuotaGlass/releases/download/v0.6.9/QuotaGlass-macOS-arm64.zip) | Apple 芯片，macOS 14 以上，[Node.js](https://nodejs.org/) 20 以上 |
+| **Windows** | [v0.6.10 · EXE](https://github.com/Jay1023CN/QuotaGlass/releases/download/v0.6.10/QuotaGlass-Windows-x64.exe) | Windows 10 或 11，64 位 |
 
 **Mac 第一次打开：** 解压后把 QuotaGlass 拖进“应用程序”，双击打开。应用没有经过苹果公证，系统会拦一次：到“系统设置 → 隐私与安全性”，点“仍要打开”。
 
-**Windows 第一次打开：** 双击就能运行，不用安装。不需要 Node.js 或 .NET。应用没有签名，如果出现蓝色的 SmartScreen 提示，点“更多信息 → 仍要运行”。放在一个你能写入的文件夹里，它才能自己更新。
+**Windows 第一次打开：** 双击就能运行，不用安装。不需要 Node.js 或 .NET。应用没有签名，如果出现蓝色的 SmartScreen 提示，请先确认文件来自这个仓库，再点“更多信息 → 仍要运行”。放在一个你能写入的文件夹里，它才能自己更新。
 
 之后不用管更新：每 12 小时看一次有没有新版，在后台下载并校验，等卡片空闲一分钟才换上。新版打不开会自动退回旧版。想马上更新，右键点“立即更新”。右键菜单也可以关掉自动更新。
 
-**Windows 上卸载：** 右键菜单里关掉“开机自动启动”，再点“退出 QuotaGlass”，然后删掉这个 exe 和 `%LOCALAPPDATA%\QuotaGlass` 文件夹。接上过 Claude Code 的话，再从 `%USERPROFILE%\.claude\settings.json` 里删掉 `statusLine` 这一项。
+**Windows 上卸载：** 右键菜单里关掉“开机自动启动”，再点“退出 QuotaGlass”，然后删掉这个 exe 和 `%LOCALAPPDATA%\QuotaGlass` 文件夹。接上过 Claude Code 的话，再从 `%USERPROFILE%\.claude\settings.json` 里移除 QuotaGlass 的 `statusLine` 接入设置，不要删除其他自定义配置。
 
-## 怎么看
+## 实际效果
+
+![真实 macOS 录制：点开明细、切换三种排版、摇一摇卡片](docs/card.webp)
+
+（示例额度，真实界面录制。）
+
+### 怎么看
 
 每家一个表盘。外圈是 7 天额度，内圈是 5 小时额度，亮着的刻度就是还剩的部分。中间的大数字是最紧的那一个，下面写着多久后重置。剩 10% 以下会变红。
 
 Windows 卡片最多显示三家。四家都有有效读数时，右键点“四家同时连接时隐藏”可以选隐藏哪一家，默认隐藏 Claude。只剩三家或更少时，有读数的都会显示。
 
-## 怎么用
+### 怎么用
 
 所有操作都在卡片上：
 
@@ -52,7 +76,7 @@ Windows 卡片最多显示三家。四家都有有效读数时，右键点“四
 
 额度突然变多时，菜单栏图标（Windows 是任务栏旁的小胶囊）会展开一句话告诉你原因。7 天额度重置，刻度会飞出来撒花。
 
-## 彩蛋
+### 彩蛋
 
 有些日子，圆环会自己打扮一下。还有一个每天都能玩：拿住卡片，左右快速晃几下。
 
@@ -84,7 +108,7 @@ Gemini 的 5 小时和 7 天额度共用一个独立表盘，与 Antigravity 里
 - 自己联网只做两件事：每 5 分钟左右看一次三个重置公告网站，和到 GitHub 看新版。设置环境变量 `QUOTAGLASS_DISABLE_RESET_FEED=1` 可以关掉公告。
 - 额度记录留在本机：Mac 在 `~/Library/Application Support/QuotaGlass`，Windows 在 `%LOCALAPPDATA%\QuotaGlass`，历史只留半天。
 
-## 占用
+## 资源占用
 
 | | 安装包 | 内存 | 静止时的 CPU |
 |---|---|---|---|
@@ -99,7 +123,7 @@ Mac 的数字来自一台 Mac mini，Windows 内存和 CPU 为旧版在 GitHub �
 - macOS 26 以前的系统没有新的玻璃材质，会用普通毛玻璃，这个样子还没有在真机上看过。
 - Windows 版在 GitHub 的 Windows Server 2025 上测过，用的是示例额度。普通的 Windows 10、11、多块显示器，以及真实登录的 Codex 和 Antigravity 还没有。
 
-遇到问题欢迎[告诉我](https://github.com/Jay1023CN/QuotaGlass/issues)。
+遇到问题欢迎[提交 Issue](https://github.com/Jay1023CN/QuotaGlass/issues)。如果 QuotaGlass 对你有帮助，欢迎 Star 仓库，方便日后找到它。
 
 ## 自己编译
 
@@ -117,3 +141,6 @@ npm test                                                 # 额度规则的测试
 - 参考过思路、没有使用代码：[usage-planner](https://github.com/ItsOdeLeo/usage-planner)、[RunoutBar](https://github.com/RobinVivant/RunoutBar)、[Claude Code Usage Monitor](https://github.com/Maciek-roboblog/Claude-Code-Usage-Monitor)
 
 QuotaGlass 的代码用 MIT 许可。这是个人项目，和 OpenAI、Anthropic、Google 没有关系，各家标志归各自所有。标志的 SVG 来自 [Lobe Icons](https://github.com/lobehub/lobe-icons)（MIT）。
+---
+
+<p align="center">简体中文 · <a href="README.en.md">English</a> · <a href="https://github.com/Jay1023CN/QuotaGlass/releases">所有版本</a></p>
