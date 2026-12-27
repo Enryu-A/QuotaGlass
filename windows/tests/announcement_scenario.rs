@@ -24,7 +24,7 @@ fn display_only_scope_and_time() {
     assert_eq!(caps.valid_until,now-1000.0+900_000.0);
     assert!(!caps.superseded);
     p.announcement_scenario=Some(caps);
-    assert_eq!(planning_caption(&p,&p.windows[0],now),"公告前周额86%");
+    assert_eq!(planning_caption(&p,&p.windows[0],now),"周额可用 86%");
     assert_eq!(p.windows[0].reset_at,reset);
     assert_eq!(p.windows[0].remaining,86.0);
     assert_eq!(p.windows[0].plan.as_ref().unwrap().deadline,reset);
@@ -39,7 +39,7 @@ fn future_or_stale_or_superseded_planning_is_not_used() {
     let s=schedule(&post,now).unwrap();
     p.scheduled_reset=Some(at);
     p.announcement_scenario=announcement_scenario(&p,Some(&s),None,now);
-    assert_ne!(planning_caption(&p,&p.windows[0],now+900_000.0),"公告前周额86%");
+    assert_ne!(planning_caption(&p,&p.windows[0],now+900_000.0),"周额可用 86%");
     assert!(announcement_scenario(&p,Some(&s),None,at).is_none());
     assert!(announcement_scenario(&p,None,None,now).is_none());
     let mut reading=p.clone();reading.status="stale".into();
@@ -122,7 +122,7 @@ fn weekly_scenario_keeps_short_window_bottleneck_and_revokes_after_weekly_cycle_
     p.windows.push(short.clone());
     p.scheduled_reset=Some(at);
     p.announcement_scenario=announcement_scenario(&p,Some(&s),None,now);
-    assert_eq!(planning_caption(&p,&p.windows[0],now),"公告前周额86%");
+    assert_eq!(planning_caption(&p,&p.windows[0],now),"周额可用 86%");
     assert!(!planning_caption(&p,&p.windows[1],now).contains("86%"));
     assert_eq!(planning_risk(&p,&p.windows[1],now),2);
     let mut changed=p.clone();
@@ -139,4 +139,37 @@ fn weekly_scenario_keeps_short_window_bottleneck_and_revokes_after_weekly_cycle_
     assert!(events.iter().all(|e|e.to!=Some(100.)));
     let (_,again)=detect_events(&[p],None,Some(&after),&events,at+HOUR+1.);
     assert_eq!(again.iter().filter(|e|e.kind=="schedule-missed").count(),1);
+}
+
+#[test]
+fn predicted_reset_clock_is_actual_local_time() {
+    use quotaglass::view::reset_clock;
+    use quotaglass::when::{local, at_hour, HOUR};
+    let now=when("2026-12-27T13:22:00Z");
+    let tomorrow=at_hour(local(now).day+1,8);
+    assert_eq!(reset_clock(tomorrow,now),"明早8:00");
+    let night=at_hour(local(now).day+1,0);
+    assert_eq!(reset_clock(night,now),"明天0:00");
+    let date=local(at_hour(local(now).day+2,9));
+    let (m,d)=date.month_day();
+    assert_eq!(reset_clock(at_hour(local(now).day+2,9),now),format!("{m}月{d}日 9:00"));
+    assert_eq!(reset_clock(at_hour(local(now).day, local(now).hour)+HOUR/6., now),format!("{}:10",local(now).hour));
+}
+
+#[test]
+fn details_follow_display_scenario_not_conservative_budget_until_expiry() {
+    use quotaglass::{refresh::State,view::{readings,Line}};
+    let (now,at,_,post,mut p)=fixture();
+    let s=schedule(&post,now).unwrap();
+    p.scheduled_reset=Some(at);
+    p.announcement_scenario=announcement_scenario(&p,Some(&s),None,now);
+    let state=State{providers:vec![p],..Default::default()};
+    let titles=|at| {
+        readings(Some(&state),at).into_iter().find(|r|r.id=="codex").unwrap().notes.into_iter().filter_map(|line|
+            if let Line::Pair(title,_)=line { Some(title) } else { None }).collect::<Vec<_>>()
+    };
+    let active=titles(now);
+    for title in ["预计重置","常规重置","周额可用"] { assert!(active.contains(&title.into())); }
+    assert!(!active.contains(&"今天建议最多再用".into()));
+    assert!(titles(now+900_001.).contains(&"今天建议最多再用".into()));
 }

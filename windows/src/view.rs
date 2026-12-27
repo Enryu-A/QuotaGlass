@@ -162,7 +162,7 @@ impl Reading {
             } else if running_out.is_none() && main.and_then(|w| w.plan.as_ref()).is_some_and(|p| p.state == "lasts-to-reset") {
                 lines.push(note("照现在的速度", "够用到重置"));
             }
-            if let Some(budget) = main.and_then(|w| w.budget()) {
+            if let Some(budget) = main.and_then(|w| w.budget()).filter(|_| !scenario_valid(p,now)) {
                 // After a change of plan, say what it was before.
                 let before = event.filter(|e| e.budget_to.map(percent) == Some(percent(budget))).and_then(|e| e.budget_from);
                 let value = match before.map(percent).filter(|b| *b != percent(budget)) {
@@ -173,11 +173,11 @@ impl Reading {
             }
         }
         if let Some(at) = p.scheduled_reset.filter(|at| *at > now) {
-            lines.push(note("公告预计重置", countdown(at, now)));
+            lines.push(note("预计重置", reset_clock(at, now)));
             if scenario_valid(p, now) {
                 if let Some(w) = live.iter().find(|w| w.minutes() == 10080) {
-                    lines.push(note("公告前可用周额度", percent(w.remaining)));
-                    lines.push(note("公告计划，到账前不增加额度", ""));
+                    lines.push(note("周额可用", percent(w.remaining)));
+                    lines.push(note("常规重置", reset_clock(w.reset_at, now)));
                 }
             }
         }
@@ -237,6 +237,18 @@ impl Reading {
     }
 }
 
+/// Local calendar time, rather than an assumed timezone or hardcoded hour.
+pub fn reset_clock(ms: f64, now: f64) -> String {
+    let date=crate::when::local(ms);
+    let current=crate::when::local(now);
+    let clock=format!("{}:{:02}",date.hour,date.minute);
+    if date.day==current.day { return clock; }
+    if date.day==current.day+1 {
+        return format!("{}{}",if (6..12).contains(&date.hour) {"明早"} else {"明天"},clock);
+    }
+    let (month,day)=date.month_day();
+    format!("{month}月{day}日 {clock}")
+}
 fn scenario_valid(p: &Provider, now: f64) -> bool {
     p.id == "codex" && p.announcement_scenario.as_ref().is_some_and(|s|
         !s.superseded && s.at > now && s.valid_until > now)
@@ -246,7 +258,7 @@ pub fn planning_caption(p: &Provider, w: &Quota, now: f64) -> String {
     if p.status != "live" || w.minutes() != 10080 || w.observed_at > now ||
        now-w.observed_at >= 15.0*MINUTE || w.known_reset().is_none() { return fallback(); }
     let Some(budget) = w.budget().filter(|v| v.is_finite()) else { return fallback(); };
-    if scenario_valid(p, now) { return format!("公告前周额{}", percent(w.remaining)); }
+    if scenario_valid(p, now) { return format!("周额可用 {}", percent(w.remaining)); }
     let safe = format!("今日{}", percent(budget));
     if let Some(eta) = w.runs_out_at().filter(|t| *t > now) {
         if w.plan.as_ref().and_then(|p| p.confidence.as_deref()) == Some("medium") {

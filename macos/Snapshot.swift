@@ -374,7 +374,8 @@ struct Reading: Identifiable {
             } else if runningOut == nil, budgetWindow?.plan?.state == "lasts-to-reset" {
                 lines.append(.note("照现在的速度", "够用到重置"))
             }
-            if let budget = budgetWindow?.plan?.budgetToday {
+            if provider.announcementScenario?.valid(now: now) != true,
+               let budget = budgetWindow?.plan?.budgetToday {
                 // For a day after a reset or a new credit, the plan also says where it came from.
                 let before = event?.budgetFrom.map(percent)
                 lines.append(.note(
@@ -383,11 +384,11 @@ struct Reading: Identifiable {
             }
         }
         if let scheduledReset = provider.scheduledReset, scheduledReset > now {
-            lines.append(.note("公告预计重置", countdown(scheduledReset, now: now)))
+            lines.append(.note("预计重置", resetClock(scheduledReset, now: now)))
             if provider.announcementScenario?.valid(now: now) == true,
                let w = live.first(where: { $0.durationMinutes == 10080 }) {
-                lines.append(.note("公告前可用周额度", percent(w.remaining)))
-                lines.append(.note("公告计划，到账前不增加额度", ""))
+                lines.append(.note("周额可用", percent(w.remaining)))
+                lines.append(.note("常规重置", resetClock(w.resetAt, now: now)))
             }
         }
         if let bank = provider.bankPlan {
@@ -422,6 +423,21 @@ struct Reading: Identifiable {
     ]
 }
 
+/// Local calendar time, not a baked-in date or timezone.
+func resetClock(_ ms: Double, now: Double, calendar: Calendar = .current) -> String {
+    let date = Date(timeIntervalSince1970: ms / 1000)
+    let current = Date(timeIntervalSince1970: now / 1000)
+    let parts = calendar.dateComponents([.month, .day, .hour, .minute], from: date)
+    let hour = parts.hour ?? 0
+    let clock = String(format: "%d:%02d", hour, parts.minute ?? 0)
+    if calendar.isDate(date, inSameDayAs: current) { return clock }
+    if let tomorrow = calendar.date(byAdding: .day, value: 1, to: current),
+       calendar.isDate(date, inSameDayAs: tomorrow) {
+        return (6..<12).contains(hour) ? "明早" + clock : "明天" + clock
+    }
+    return "\(parts.month ?? 0)月\(parts.day ?? 0)日 " + clock
+}
+
 /// The compact line replaces only the weekly clock; account countdown stays in detail.
 func planningCaption(_ provider: Provider, window: Quota, now: Double) -> String {
     let countdown = shortCountdown(window.resetAt, now: now)
@@ -429,7 +445,7 @@ func planningCaption(_ provider: Provider, window: Quota, now: Double) -> String
           let seen = window.observedAt, seen <= now, now-seen < 15*60000,
           let budget = window.plan?.budgetToday, budget.isFinite else { return countdown }
     if provider.id == "codex", provider.announcementScenario?.valid(now: now) == true {
-        return "公告前周额" + percent(window.remaining)
+        return "周额可用 " + percent(window.remaining)
     }
     let safe = "今日" + percent(budget)
     if let eta = window.runsOutAt, eta > now, window.plan?.confidence == "medium" {

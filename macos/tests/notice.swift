@@ -56,13 +56,32 @@ import Foundation
         let emptyGlobal = try snapshot(remaining:0,global:true,hasPlan:true)
         precondition(emptyGlobal.currentNotice(empty, now: now) != nil)
         let provider=global.providers[0], w=provider.windows[0]
-        precondition(planningCaption(provider,window:w,now:now)=="公告前周额86%")
-        precondition(planningCaption(provider,window:w,now:now+600001) != "公告前周额86%")
+        precondition(planningCaption(provider,window:w,now:now)=="周额可用 86%")
+        precondition(planningCaption(provider,window:w,now:now+600001) != "周额可用 86%")
         precondition(w.resetAt == cycle && w.remaining == 86 && w.plan?.budgetToday == 1)
+        let activeReading=Reading(provider,event:nil,now:now)
+        let activeTitles=activeReading.notes.compactMap { line -> String? in
+            if case .note(let title, _) = line { return title }
+            return nil
+        }
+        precondition(activeTitles.contains("预计重置") && activeTitles.contains("常规重置") && activeTitles.contains("周额可用"))
+        precondition(!activeTitles.contains("今天建议最多再用"))
+        let expiredReading=Reading(provider,event:nil,now:now+600001)
+        precondition(expiredReading.notes.contains { if case .note("今天建议最多再用", _) = $0 { return true }; return false })
         let short = try decoder.decode(Quota.self, from: JSONSerialization.data(withJSONObject:[
             "id":"5h","label":"5h","remaining":1,"resetAt":now+3600000,"observedAt":now,"durationMinutes":300]))
         precondition(!planningCaption(provider,window:short,now:now).contains("86%"))
         precondition(short.remaining == 1)
+        var beijing=Calendar(identifier:.gregorian)
+        beijing.timeZone=TimeZone(identifier:"Asia/Shanghai")!
+        let iso=ISO8601DateFormatter()
+        let from=iso.date(from:"2026-12-27T13:22:00Z")!.timeIntervalSince1970*1000
+        let at=iso.date(from:"2026-12-28T00:00:00Z")!.timeIntervalSince1970*1000
+        precondition(resetClock(at,now:from,calendar:beijing)=="明早8:00")
+        precondition(resetClock(at+25*3600000,now:from,calendar:beijing)=="12月29日 9:00")
+        var utc=Calendar(identifier:.gregorian)
+        utc.timeZone=TimeZone(secondsFromGMT:0)!
+        precondition(resetClock(at,now:from,calendar:utc)=="明天0:00")
         print("Quota notice identity, current text, global planning guard, caption and actual balance checks passed")
     }
 }
