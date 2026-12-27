@@ -266,7 +266,8 @@ fn active_pace<'a>(p:&Provider,w:&'a Quota,now:f64)->Option<&'a crate::plan::Dai
     let pace=w.daily_pace.as_ref()?;
     if p.status!="live"||w.minutes()!=10080||w.observed_at>now||now-w.observed_at>=15.*MINUTE||
        w.reset_unknown||w.reset_at<=now||(w.reset_at-pace.reset_at).abs()>120_000.||
-       !(0.0..=100.0).contains(&pace.target_reserve)||
+       !(0.0..=100.0).contains(&pace.target_reserve)||!(0.0..=100.0).contains(&w.remaining)||
+       !(pace.anchor_at>=pace.day_start&&w.observed_at>=pace.day_start&&w.observed_at>=pace.anchor_at)||
        pace.day_start!=crate::when::at_hour(crate::when::local(now).day,0)||
        pace.day_end!=crate::when::next_midnight(now){return None;}
     let early=scenario_valid(p,now);
@@ -461,6 +462,31 @@ pub fn reasons_to_cheer(events: &[Event], cheered: impl Fn(&str) -> f64) -> Vec<
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn daily_marker_requires_current_reading_after_anchor() {
+        let day_start = crate::when::at_hour(crate::when::local(1_798_122_000_000.).day,0);
+        let now = day_start + 2.*MINUTE;
+        let cycle = now+7.*crate::when::DAY;
+        let mut w = Quota::new("weekly".into(),"7d",Some(60.),Some(cycle),Some(10080),now).unwrap();
+        let pace = crate::plan::DailyPace { day_start, day_end:crate::when::next_midnight(now),
+            reset_at:cycle,horizon:cycle,early:false,anchor_at:day_start+MINUTE,anchor_remaining:60.,target_reserve:50. };
+        w.daily_pace=Some(pace.clone());
+        let p=provider("codex","live",vec![w.clone()]);
+        assert_eq!(active_pace(&p,&w,now).map(|p|p.target_reserve),Some(50.));
+        w.observed_at=day_start-1000.;
+        assert!(active_pace(&p,&w,now).is_none(),"previous day, less than 15 minutes ago");
+        w.observed_at=day_start+1000.;
+        assert!(active_pace(&p,&w,now).is_none(),"today, but before the baseline");
+        w.observed_at=pace.anchor_at;
+        assert!(active_pace(&p,&w,now).is_some(),"exact baseline is valid");
+        for remaining in [-1.,101.,f64::NAN] {
+            w.remaining=remaining;
+            assert!(active_pace(&p,&w,now).is_none());
+        }
+        w.remaining=40.;
+        assert!(active_pace(&p,&w,now).is_some(),"a fresh valid reading restores the marker");
+    }
 
     #[test]
     fn available_providers_take_priority_over_placeholders() {

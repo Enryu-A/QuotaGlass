@@ -142,7 +142,7 @@ func drawRing(_ ring: Ring, center: NSPoint, lit: Double, opening: Double, tint:
     unlit.stroke()
 }
 
-/// A small two-tone marker follows the very same ring/gauge geometry as
+/// A slim two-tone needle follows the very same ring/gauge geometry as
 /// the quota ticks. Pick the nearest visible tick if marks merge in a gauge.
 func drawPlanMarker(_ ring: Ring, reserve: Double, pressure: Bool, opening: Double, look: Festival, phase: Double) {
     let target = min(71,max(0,Int((reserve*0.72).rounded())))
@@ -154,11 +154,12 @@ func drawPlanMarker(_ ring: Ring, reserve: Double, pressure: Bool, opening: Doub
         let length=hypot(dx,dy)
         guard length>0 else { continue }
         let path=NSBezierPath()
-        path.move(to: NSPoint(x:mark.outer.x+dx/length*0.7,y:mark.outer.y+dy/length*0.7))
+        // Extend inward over the outer-ring tick; keep the original outer reach.
+        path.move(to: NSPoint(x:mark.outer.x-dx/length*8.0,y:mark.outer.y-dy/length*8.0))
         path.line(to: NSPoint(x:mark.outer.x+dx/length*5.0,y:mark.outer.y+dy/length*5.0))
         path.lineCapStyle = .round
-        path.lineWidth=3.8; NSColor.ink.withAlphaComponent(0.85).setStroke();path.stroke()
-        path.lineWidth=1.9;(pressure ? NSColor(hex:0xFF514A) : .paper).setStroke();path.stroke()
+        path.lineWidth=3.2; NSColor.ink.withAlphaComponent(0.85).setStroke();path.stroke()
+        path.lineWidth=1.7;(pressure ? NSColor(hex:0xFF514A) : .paper).setStroke();path.stroke()
         return
       }
     }

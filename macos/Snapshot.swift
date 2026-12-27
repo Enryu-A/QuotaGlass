@@ -456,6 +456,8 @@ func activePace(_ provider: Provider, window: Quota, now: Double) -> DailyPace? 
     guard provider.status == "live", window.durationMinutes == 10080,
           let observed = window.observedAt, observed <= now, now-observed < 15*60000,
           let p = window.dailyPace, (0...100).contains(p.targetReserve),
+          p.anchorAt >= p.dayStart, observed >= p.dayStart, observed >= p.anchorAt,
+          (0...100).contains(window.remaining),
           abs(window.resetAt-p.resetAt)<=120000, window.resetAt>now else { return nil }
     let clock = Calendar.current, date = Date(timeIntervalSince1970: now/1000)
     let start = clock.startOfDay(for: date)

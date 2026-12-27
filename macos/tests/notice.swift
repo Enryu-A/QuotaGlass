@@ -94,6 +94,27 @@ import Foundation
         precondition(planningCaption(paced,window:pacedWindow,now:now).contains("超计划"))
         precondition(activePace(paced,window:pacedWindow,now:now+900001)==nil)
         precondition(activePace(paced,window:pacedWindow,now:dayEnd+1)==nil)
+        // A fresh but older sample must not show today's marker or pressure.
+        let midnightNow=dayStart+2*60000
+        var midnightWindow=try snapshot(reset:midnightNow+7*86400000,remaining:40,hasPlan:true).providers[0].windows[0]
+        let midnightPace=DailyPace(dayStart:dayStart,dayEnd:dayEnd,resetAt:midnightWindow.resetAt,horizon:midnightWindow.resetAt,
+                                  early:false,anchorAt:dayStart+60000,anchorRemaining:60,targetReserve:50)
+        midnightWindow.dailyPace=midnightPace
+        midnightWindow.observedAt=midnightNow
+        precondition(activePace(paced,window:midnightWindow,now:midnightNow)?.targetReserve == 50)
+        midnightWindow.observedAt=dayStart-1000
+        precondition(activePace(paced,window:midnightWindow,now:midnightNow)==nil)
+        precondition(!planningCaption(paced,window:midnightWindow,now:midnightNow).contains("超计划"))
+        midnightWindow.observedAt=dayStart+1000
+        precondition(activePace(paced,window:midnightWindow,now:midnightNow)==nil)
+        midnightWindow.observedAt=midnightPace.anchorAt
+        precondition(activePace(paced,window:midnightWindow,now:midnightNow) != nil)
+        for value in [-1.0,101.0] {
+            var invalid=try snapshot(reset:midnightWindow.resetAt,remaining:value).providers[0].windows[0]
+            invalid.observedAt=midnightNow
+            invalid.dailyPace=midnightPace
+            precondition(activePace(paced,window:invalid,now:midnightNow)==nil)
+        }
         var earlyWindow=w
         earlyWindow.dailyPace=DailyPace(dayStart:dayStart,dayEnd:dayEnd,resetAt:cycle,horizon:now+600000,
                                       early:true,anchorAt:now,anchorRemaining:86,targetReserve:0)

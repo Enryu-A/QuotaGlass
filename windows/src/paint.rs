@@ -1067,8 +1067,9 @@ fn ring(canvas: &mut Canvas, palette: [[f64; 3]; 2], festival: Festival, look: &
             let length=dx.hypot(dy);
             if length>0. {
                 let point=|d:f64|(x+(outer.0+dx/length*d)*zoom,y+(outer.1+dy/length*d)*zoom);
-                canvas.stroke(point(0.7),point(5.0),3.8*zoom,[0.05,0.07,0.12],0.85*strength);
-                canvas.stroke(point(0.7),point(5.0),1.9*zoom,if pressure{[1.,0.32,0.29]}else{WHITE},strength);
+                // Match macOS: longer inward needle without increasing outer reach.
+                canvas.stroke(point(-8.0),point(5.0),3.2*zoom,[0.05,0.07,0.12],0.85*strength);
+                canvas.stroke(point(-8.0),point(5.0),1.7*zoom,if pressure{[1.,0.32,0.29]}else{WHITE},strength);
             }
         }
     }
