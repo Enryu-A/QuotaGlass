@@ -5,9 +5,9 @@
 <p align="center">Codex · Claude Code · Antigravity · Gemini (Windows)</p>
 
 <p align="center">
-  <a href="https://github.com/Jay1023CN/QuotaGlass/releases/download/v0.6.10/QuotaGlass-Windows-x64.exe"><img src="docs/readme/download-windows.png" width="160" alt="Download Windows x64"></a>
+  <a href="https://github.com/Jay1023CN/QuotaGlass/releases/download/v0.6.11/QuotaGlass-Windows-x64.exe"><img src="docs/readme/download-windows.png" width="160" alt="Download Windows x64"></a>
   &nbsp;
-  <a href="https://github.com/Jay1023CN/QuotaGlass/releases/download/v0.6.9/QuotaGlass-macOS-arm64.zip"><img src="docs/readme/download-macos.png" width="160" alt="Download macOS arm64"></a>
+  <a href="https://github.com/Jay1023CN/QuotaGlass/releases/download/v0.6.11/QuotaGlass-macOS-arm64.zip"><img src="docs/readme/download-macos.png" width="160" alt="Download macOS arm64"></a>
 </p>
 
 <p align="center"><a href="README.md">简体中文</a> · English · <a href="https://github.com/Jay1023CN/QuotaGlass/releases">All releases</a> · <a href="LICENSE">MIT</a></p>
@@ -26,10 +26,10 @@
 
 ## Download & install
 
-Choose your platform. Windows and macOS have separate release versions; the separate Gemini dial and personal themes are Windows-only.
+Choose your platform. Both platforms are now available at v0.6.11 and can still receive platform-specific updates; the separate Gemini dial and personal themes are Windows-only.
 
-- **macOS 14+ (Apple silicon)** · [v0.6.9 ZIP](https://github.com/Jay1023CN/QuotaGlass/releases/download/v0.6.9/QuotaGlass-macOS-arm64.zip): move `QuotaGlass.app` to Applications and open it. It is not notarized, so the first time allow it under System Settings → Privacy & Security. It needs Node.js 20 or later. To build it yourself, run `./macos/build.sh`.
-- **Windows 10/11 (x64)** · [v0.6.10 EXE](https://github.com/Jay1023CN/QuotaGlass/releases/download/v0.6.10/QuotaGlass-Windows-x64.exe): run `QuotaGlass-Windows-x64.exe`. It needs neither Node.js nor .NET. To build it, run `cargo build --locked --release --bin QuotaGlass` in `windows/`.
+- **macOS 14+ (Apple silicon)** · [v0.6.11 ZIP](https://github.com/Jay1023CN/QuotaGlass/releases/download/v0.6.11/QuotaGlass-macOS-arm64.zip): move `QuotaGlass.app` to Applications and open it. It is not notarized, so the first time allow it under System Settings → Privacy & Security. It needs Node.js 20 or later. To build it yourself, run `./macos/build.sh`.
+- **Windows 10/11 (x64)** · [v0.6.11 EXE](https://github.com/Jay1023CN/QuotaGlass/releases/download/v0.6.11/QuotaGlass-Windows-x64.exe): run `QuotaGlass-Windows-x64.exe`. It needs neither Node.js nor .NET. To build it, run `cargo build --locked --release --bin QuotaGlass` in `windows/`.
 
 Both look for a new release every 12 hours, download and check it in the background, and install it once the card has been idle for a minute. If the new version does not start, the old one comes back. The right-click menu switches this off or offers an immediate update. Keep the Windows executable in a writable folder so it can update itself. It is unsigned: if Windows SmartScreen appears, choose More info → Run anyway only after verifying the file came from this repository.
 
@@ -43,9 +43,9 @@ Recorded with sample quotas.
 
 ### Use
 
-Each provider has one dial. The outer ring is the seven-day window, the inner one the five-hour window.
+Each provider has one dial. The outer ring is the seven-day window, the inner one the five-hour window. The weekly dial has a fixed daily reserve needle; going below it makes the needle red and displays an over-plan warning.
 
-- **Click a dial** to unfold its detail below. Click again to close it.
+- **Click a dial** to unfold its detail below. Click again to close it. When the current provider is genuinely constrained, details may suggest another provider with sufficient fresh readings; nothing is switched automatically.
 - **Drag a dial** to reorder. Drag it to the far left to make it the large one.
 - **Pull the lower edge** to turn rings into gauges and back. The dots and the right-click menu do the same.
 - **Drag the lower right corner** (on Windows the lower left one while the card is at the right of the screen) to resize the card, and any empty spot to move it. It lines up with system widgets and screen edges.

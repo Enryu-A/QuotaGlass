@@ -5,9 +5,9 @@
 <p align="center">Codex · Claude Code · Antigravity · Gemini（Windows）</p>
 
 <p align="center">
-  <a href="https://github.com/Jay1023CN/QuotaGlass/releases/download/v0.6.10/QuotaGlass-Windows-x64.exe"><img src="docs/readme/download-windows.png" width="160" alt="下载 Windows x64"></a>
+  <a href="https://github.com/Jay1023CN/QuotaGlass/releases/download/v0.6.11/QuotaGlass-Windows-x64.exe"><img src="docs/readme/download-windows.png" width="160" alt="下载 Windows x64"></a>
   &nbsp;
-  <a href="https://github.com/Jay1023CN/QuotaGlass/releases/download/v0.6.9/QuotaGlass-macOS-arm64.zip"><img src="docs/readme/download-macos.png" width="160" alt="下载 macOS arm64"></a>
+  <a href="https://github.com/Jay1023CN/QuotaGlass/releases/download/v0.6.11/QuotaGlass-macOS-arm64.zip"><img src="docs/readme/download-macos.png" width="160" alt="下载 macOS arm64"></a>
 </p>
 
 <p align="center">简体中文 · <a href="README.en.md">English</a> · <a href="https://github.com/Jay1023CN/QuotaGlass/releases">所有版本</a> · <a href="LICENSE">MIT</a></p>
@@ -26,12 +26,12 @@
 
 ## 下载安装
 
-选择对应平台的安装包。当前 Windows 与 macOS 版本分别发布，Gemini 独立表盘和个人主题仅限 Windows。
+选择对应平台的安装包。当前 Windows 与 macOS 均已发布 v0.6.11，各平台仍可独立更新，Gemini 独立表盘和个人主题仅限 Windows。
 
 | | 文件 | 需要 |
 |---|---|---|
-| **Mac** | [v0.6.9 · ZIP](https://github.com/Jay1023CN/QuotaGlass/releases/download/v0.6.9/QuotaGlass-macOS-arm64.zip) | Apple 芯片，macOS 14 以上，[Node.js](https://nodejs.org/) 20 以上 |
-| **Windows** | [v0.6.10 · EXE](https://github.com/Jay1023CN/QuotaGlass/releases/download/v0.6.10/QuotaGlass-Windows-x64.exe) | Windows 10 或 11，64 位 |
+| **Mac** | [v0.6.11 · ZIP](https://github.com/Jay1023CN/QuotaGlass/releases/download/v0.6.11/QuotaGlass-macOS-arm64.zip) | Apple 芯片，macOS 14 以上，[Node.js](https://nodejs.org/) 20 以上 |
+| **Windows** | [v0.6.11 · EXE](https://github.com/Jay1023CN/QuotaGlass/releases/download/v0.6.11/QuotaGlass-Windows-x64.exe) | Windows 10 或 11，64 位 |
 
 **Mac 第一次打开：** 解压后把 QuotaGlass 拖进“应用程序”，双击打开。应用没有经过苹果公证，系统会拦一次：到“系统设置 → 隐私与安全性”，点“仍要打开”。
 
@@ -49,7 +49,7 @@
 
 ### 怎么看
 
-每家一个表盘。外圈是 7 天额度，内圈是 5 小时额度，亮着的刻度就是还剩的部分。中间的大数字是最紧的那一个，下面写着多久后重置。剩 10% 以下会变红。
+每家一个表盘。外圈是 7 天额度，内圈是 5 小时额度，亮着的刻度就是还剩的部分。中间的大数字是最紧的那一个，下面写着多久后重置。周额度表盘的今日计划细针表示今天应保留的额度；低于计划线会变红并提示“超计划”。剩 10% 以下会变红。
 
 Windows 卡片最多显示三家。四家都有有效读数时，右键点“四家同时连接时隐藏”可以选隐藏哪一家，默认隐藏 Claude。只剩三家或更少时，有读数的都会显示。
 
@@ -57,7 +57,7 @@ Windows 卡片最多显示三家。四家都有有效读数时，右键点“四
 
 所有操作都在卡片上：
 
-- **点表盘**，明细在原地展开：每个额度的倒计时、按现在的速度能用多久、够不够用到重置、今天建议最多再用多少、手里的重置券。
+- **点表盘**，明细在原地展开：每个额度的倒计时、按现在的速度能用多久、够不够用到重置、今天建议最多再用多少、手里的重置券。额度确实紧张时，明细可能提示另一家有新鲜且充足读数的提供者；不会自动切换。
 - **左右拖表盘**换顺序，拖到最左边让它变成最大的一个。
 - **拖下边缘**在整圆和半圆之间切换，也可以点底部的三个小圆点。
 - **拖右下角**改大小（Windows 上卡片靠屏幕右边时，拖左下角），**拖空白处**移动卡片。Mac 上靠近日历、天气这些系统小组件，会出现落点的轮廓，松手就滑进去，间距和系统的一样；Windows 上对齐屏幕边缘。按住 Command（Windows 是 Ctrl）就不对齐。
