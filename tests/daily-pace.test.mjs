@@ -1,0 +1,66 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { dailyPace, HOUR } from '../src/core.mjs';
+const now = new Date(2026,11,27,12).getTime();
+const dayStart = new Date(2026,11,27,0).getTime();
+const dayEnd = new Date(2026,11,28,0).getTime();
+const reset=dayEnd+3*24*HOUR;
+const w=(remaining,t=now,r=reset)=>({id:'weekly',durationMinutes:10080,remaining,used:100-remaining,observedAt:t,resetAt:r});
+const pace=(w,old=null,h=[],t=now,s=null,live=true)=>dailyPace(w,old,h,t,s,live);
+test('real day baseline yields stable marker and no inferred daily usage',()=>{
+ const a=w(60);
+ const initial=pace(a);
+ assert.equal(initial.anchorAt,now);
+ assert.equal(initial.dayStart,dayStart);
+ assert.equal(initial.dayEnd,dayEnd);
+ assert.ok(Math.abs(initial.targetReserve-60*72/84)<1e-9);
+ const later=w(48,now+2*HOUR);
+ assert.deepEqual(pace(later,{...a,dailyPace:initial},[],now+2*HOUR),initial);
+ assert.ok(later.remaining<initial.targetReserve);
+});
+test('first actual observation of this day is used if present, previous day ignored',()=>{
+ const first=w(64,dayStart+HOUR);
+ const target=pace(w(60),null,[w(80,dayStart-1000),first,w(62,now-HOUR)]);
+ assert.equal(target.anchorAt,first.observedAt);
+ assert.equal(target.anchorRemaining,64);
+});
+test('history correction and confirmed reset rebaseline instead of reviving old use',()=>{
+ const corrected=pace(w(60),null,[w(69,dayStart+HOUR),w(40,now-2*HOUR),w(74,now-HOUR)]);
+ assert.equal(corrected.anchorRemaining,74);
+ const old=w(60);
+ const prior=pace(old);
+ const refill=w(99,now+HOUR,reset+HOUR);
+ const newer=pace(refill,{...old,dailyPace:prior},[],now+HOUR);
+ assert.equal(newer.anchorRemaining,99);
+ assert.equal(newer.resetAt,reset+HOUR);
+ const sameCycle=w(65,now+HOUR);
+ assert.equal(pace(sameCycle,{...old,dailyPace:prior},[w(90,dayStart+HOUR)],now+HOUR).anchorRemaining,65);
+});
+test('valid early reset sets target zero; expiry/cancellation replans actual balance',()=>{
+ const old=w(60);const prior=pace(old);
+ const scenario={at:dayEnd+8*HOUR,validUntil:now+HOUR,superseded:false};
+ const event=pace(w(58,now+1000),{...old,dailyPace:prior},[],now+1000,scenario);
+ assert.equal(event.early,true);
+ assert.equal(event.targetReserve,0);
+ assert.equal(event.horizon,scenario.at);
+ assert.equal(event.anchorRemaining,58);
+ const missed=pace(w(12,now+2*HOUR),{...w(58,now+1000),dailyPace:event},[w(60,dayStart+1000)],now+2*HOUR,scenario);
+ assert.equal(missed.early,false);
+ assert.equal(missed.anchorRemaining,12);
+ assert.equal(missed.horizon,reset);
+ assert.ok(missed.targetReserve>0);
+});
+test('stale/small windows, unknown resets, missing/corrupt baselines and local-day change',()=>{
+ const old=w(60), prior=pace(old);
+ assert.equal(pace({...old,durationMinutes:300}),null);
+ assert.equal(pace({...old,resetUnknown:true}),null);
+ assert.equal(pace(w(60,now-900000)),null);
+ assert.equal(pace(w(60,now+1)),null);
+ assert.equal(pace({...old,remaining:101}),null);
+ assert.deepEqual(pace(old,{...old,dailyPace:prior},[],now,null,false),prior);
+ const next=pace(w(50,dayEnd+1000),{...old,dailyPace:prior},[],dayEnd+1000);
+ assert.equal(next.dayStart,dayEnd);
+ assert.equal(next.anchorRemaining,50);
+ const malformed={...prior,anchorAt:now+HOUR,targetReserve:99};
+ assert.notEqual(pace(old,{...old,dailyPace:malformed}).targetReserve,99);
+});

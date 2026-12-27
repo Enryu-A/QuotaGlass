@@ -1,4 +1,4 @@
-use quotaglass::{plan::*, resets::*, sources::provider, view::planning_caption, when::parse_iso};
+use quotaglass::{plan::*, resets::*, sources::provider, view::{planning_caption,compact_reset_clock}, when::parse_iso};
 use serde_json::{json,Value};
 fn when(s:&str)->f64 { parse_iso(s).unwrap() }
 fn fixture()->(f64,f64,f64,Value,Provider) {
@@ -24,7 +24,7 @@ fn display_only_scope_and_time() {
     assert_eq!(caps.valid_until,now-1000.0+900_000.0);
     assert!(!caps.superseded);
     p.announcement_scenario=Some(caps);
-    assert_eq!(planning_caption(&p,&p.windows[0],now),"周额可用 86%");
+    assert_eq!(planning_caption(&p,&p.windows[0],now),compact_reset_clock(at,now));
     assert_eq!(p.windows[0].reset_at,reset);
     assert_eq!(p.windows[0].remaining,86.0);
     assert_eq!(p.windows[0].plan.as_ref().unwrap().deadline,reset);
@@ -39,7 +39,7 @@ fn future_or_stale_or_superseded_planning_is_not_used() {
     let s=schedule(&post,now).unwrap();
     p.scheduled_reset=Some(at);
     p.announcement_scenario=announcement_scenario(&p,Some(&s),None,now);
-    assert_ne!(planning_caption(&p,&p.windows[0],now+900_000.0),"周额可用 86%");
+    assert_ne!(planning_caption(&p,&p.windows[0],now+900_000.0),compact_reset_clock(at,now));
     assert!(announcement_scenario(&p,Some(&s),None,at).is_none());
     assert!(announcement_scenario(&p,None,None,now).is_none());
     let mut reading=p.clone();reading.status="stale".into();
@@ -80,7 +80,7 @@ fn explicit_restrictions_do_not_misread_past_plus_mention() {
     let (now,_,_,mut post,p)=fixture();
     post["source"]["text"]=json!("Plus reset got a bit stuck, but done now. Tomorrow there is another one.");
     assert!(announcement_scenario(&p,schedule(&post,now).as_ref(),None,now).is_some());
-    for text in ["Tomorrow is Plus-only.","Tomorrow only for Plus users","Not for Pro.","Exclusive to Enterprise users","Not all accounts."] {
+    for text in ["Tomorrow is Plus-only.","Tomorrow only for Plus users","Not for Pro.","Exclusive to Enterprise users","Not all accounts.","Tomorrow is limited to the ChatGPT Plus plan.","Reserved for Pro users.","Only available to Plus users.","Restricted to Enterprise accounts.","Available exclusively for Plus.","All users except for Pro.","Excluding ChatGPT Pro.","Plus users only."] {
         post["source"]["text"]=json!(text);
         post["scope"]=json!("global");
         assert!(announcement_scenario(&p,schedule(&post,now).as_ref(),None,now).is_none());
@@ -122,7 +122,7 @@ fn weekly_scenario_keeps_short_window_bottleneck_and_revokes_after_weekly_cycle_
     p.windows.push(short.clone());
     p.scheduled_reset=Some(at);
     p.announcement_scenario=announcement_scenario(&p,Some(&s),None,now);
-    assert_eq!(planning_caption(&p,&p.windows[0],now),"周额可用 86%");
+    assert_eq!(planning_caption(&p,&p.windows[0],now),compact_reset_clock(at,now));
     assert!(!planning_caption(&p,&p.windows[1],now).contains("86%"));
     assert_eq!(planning_risk(&p,&p.windows[1],now),2);
     let mut changed=p.clone();
@@ -172,4 +172,26 @@ fn details_follow_display_scenario_not_conservative_budget_until_expiry() {
     for title in ["预计重置","常规重置","周额可用"] { assert!(active.contains(&title.into())); }
     assert!(!active.contains(&"今天建议最多再用".into()));
     assert!(titles(now+900_001.).contains(&"今天建议最多再用".into()));
+}
+
+
+#[test]
+fn explicit_cancelled_or_withdrawn_schedule_revokes_even_with_future_timestamp() {
+    let (now,_,_,post,p)=fixture();
+    let active=schedule(&post,now).unwrap();
+    let feeds=Feeds::from([("codex".into(),Feed{scheduled:Some(Some(active)),..Default::default()})]);
+    let (first,events)=detect_events(&[p.clone()],Some(&feeds),None,&[],now);
+    for status in ["cancelled","canceled","withdrawn","revoked","aborted"," Cancelled "] {
+        let mut canceled=post.clone();
+        canceled["status"]=json!(status);
+        let feed=parse_announcement("codex",&json!({"scheduled_reset":canceled}),None,now);
+        assert_eq!(feed.scheduled,Some(None),"{status}");
+        assert!(announcement_scenario(&p,feed.scheduled.as_ref().and_then(Option::as_ref),None,now).is_none());
+        let feeds=Feeds::from([("codex".into(),feed)]);
+        let (after,news)=detect_events(&[p.clone()],Some(&feeds),Some(&first),&events,now+1000.);
+        assert_eq!(news.iter().filter(|e|e.kind=="schedule-cancelled").count(),1,"{status}");
+        assert_eq!(after["codex"].scheduled,None);
+        let (_,again)=detect_events(&[p.clone()],Some(&feeds),Some(&after),&news,now+2000.);
+        assert_eq!(again.iter().filter(|e|e.kind=="schedule-cancelled").count(),1);
+    }
 }

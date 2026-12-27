@@ -56,8 +56,8 @@ import Foundation
         let emptyGlobal = try snapshot(remaining:0,global:true,hasPlan:true)
         precondition(emptyGlobal.currentNotice(empty, now: now) != nil)
         let provider=global.providers[0], w=provider.windows[0]
-        precondition(planningCaption(provider,window:w,now:now)=="周额可用 86%")
-        precondition(planningCaption(provider,window:w,now:now+600001) != "周额可用 86%")
+        precondition(planningCaption(provider,window:w,now:now)==compactResetClock(now+600000,now:now))
+        precondition(planningCaption(provider,window:w,now:now+600001) != compactResetClock(now+600000,now:now+600001))
         precondition(w.resetAt == cycle && w.remaining == 86 && w.plan?.budgetToday == 1)
         let activeReading=Reading(provider,event:nil,now:now)
         let activeTitles=activeReading.notes.compactMap { line -> String? in
@@ -82,6 +82,24 @@ import Foundation
         var utc=Calendar(identifier:.gregorian)
         utc.timeZone=TimeZone(secondsFromGMT:0)!
         precondition(resetClock(at,now:from,calendar:utc)=="明天0:00")
-        print("Quota notice identity, current text, global planning guard, caption and actual balance checks passed")
+        // Daily reserve comes from a real, same-day anchor; stale, rotated cycle or next day must not draw a marker.
+        let start=Calendar.current.startOfDay(for:Date(timeIntervalSince1970:now/1000))
+        let dayStart=start.timeIntervalSince1970*1000
+        let dayEnd=Calendar.current.date(byAdding:.day,value:1,to:start)!.timeIntervalSince1970*1000
+        let paced = try snapshot(remaining:40,hasPlan:true).providers[0]
+        var pacedWindow = paced.windows[0]
+        pacedWindow.dailyPace=DailyPace(dayStart:dayStart,dayEnd:dayEnd,resetAt:cycle,horizon:cycle,early:false,
+                                      anchorAt:now-1000,anchorRemaining:60,targetReserve:50)
+        precondition(activePace(paced,window:pacedWindow,now:now)?.targetReserve == 50)
+        precondition(planningCaption(paced,window:pacedWindow,now:now).contains("超计划"))
+        precondition(activePace(paced,window:pacedWindow,now:now+900001)==nil)
+        precondition(activePace(paced,window:pacedWindow,now:dayEnd+1)==nil)
+        var earlyWindow=w
+        earlyWindow.dailyPace=DailyPace(dayStart:dayStart,dayEnd:dayEnd,resetAt:cycle,horizon:now+600000,
+                                      early:true,anchorAt:now,anchorRemaining:86,targetReserve:0)
+        precondition(activePace(provider,window:earlyWindow,now:now)?.targetReserve == 0)
+        precondition(activePace(provider,window:earlyWindow,now:now+600001)==nil)
+        precondition(activePace(provider,window:short,now:now)==nil)
+        print("Quota notice identity, local forecast text and daily reserve marker checks passed")
     }
 }

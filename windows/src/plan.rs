@@ -34,6 +34,52 @@ pub struct Quota {
     pub membership: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub plan: Option<Plan>,
+    #[serde(default,skip_serializing_if = "Option::is_none")]
+    pub daily_pace: Option<DailyPace>,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct DailyPace {
+    pub day_start:f64, pub day_end:f64, pub reset_at:f64, pub horizon:f64,
+    pub early:bool, pub anchor_at:f64, pub anchor_remaining:f64, pub target_reserve:f64,
+}
+
+/// Same stable local-day baseline as JS. No assumed daily consumption.
+pub fn daily_pace(w:&Quota, old:Option<&Quota>, history:&[Quota], now:f64,
+    scenario:Option<&crate::resets::AnnouncementScenario>, live:bool) -> Option<DailyPace> {
+    if w.duration_minutes!=Some(10080)||w.reset_unknown { return None; }
+    let day_start=at_hour(local(now).day,0);
+    let day_end=next_midnight(now);
+    let previous=old.and_then(|w|w.daily_pace.as_ref());
+    let same_day=previous.is_some_and(|p|p.day_start==day_start&&p.day_end==day_end);
+    let same_cycle=previous.is_some_and(|p|(w.reset_at-p.reset_at).abs()<=120_000.);
+    if !live||!w.observed_at.is_finite()||w.observed_at>now||now-w.observed_at>=15.*MINUTE||w.observed_at<day_start||
+       !(0.0..=100.0).contains(&w.remaining)||!w.reset_at.is_finite()||w.reset_at<=now {
+        return previous.filter(|_|same_day&&same_cycle).cloned();
+    }
+    let early=scenario.filter(|s|!s.superseded&&s.at>now&&s.valid_until>now&&s.at<w.reset_at);
+    let horizon=early.map_or(w.reset_at,|s|s.at);
+    let same_horizon=previous.is_some_and(|p|p.early==early.is_some()&&(p.horizon-horizon).abs()<=120_000.);
+    let correction=old.is_some_and(|p|w.remaining>p.remaining&&w.observed_at>p.observed_at);
+    if let Some(p)=previous.filter(|p|same_day&&same_cycle&&same_horizon&&!correction&&(0.0..=100.0).contains(&p.target_reserve)&&p.anchor_at>=day_start&&
+        p.anchor_at<=w.observed_at&&(p.target_reserve..=100.).contains(&p.anchor_remaining)) {
+        return Some(p.clone());
+    }
+    let mut samples:Vec<&Quota>=if correction||previous.is_some()&&!same_horizon{vec![]}else{
+        history.iter().filter(|x|x.id==w.id&&(x.reset_at-w.reset_at).abs()<=120_000.&&
+          x.observed_at.is_finite()&&x.observed_at>=day_start&&x.observed_at<w.observed_at&&
+          (0.0..=100.0).contains(&x.used)).collect()
+    };
+    samples.sort_by(|a,b|a.observed_at.total_cmp(&b.observed_at));
+    let mut begin=0;
+    for i in 1..samples.len(){if samples[i].used<samples[i-1].used{begin=i;}}
+    if samples.last().is_some_and(|x|x.used>100.-w.remaining){begin=samples.len();}
+    let observed=samples.get(begin).copied();
+    let anchor_at=observed.map_or(w.observed_at,|x|x.observed_at);
+    let anchor_remaining=observed.map_or(w.remaining,|x|100.-x.used);
+    let target_reserve=if early.is_some(){0.}else{(anchor_remaining*(horizon-day_end).max(0.)/(horizon-anchor_at)).clamp(0.,anchor_remaining)};
+    Some(DailyPace { day_start,day_end,reset_at:w.reset_at,horizon,early:early.is_some(),anchor_at,anchor_remaining,target_reserve })
 }
 
 impl Quota {
@@ -51,6 +97,7 @@ impl Quota {
             group: None,
             membership: None,
             plan: None,
+            daily_pace: None,
         })
     }
 
@@ -206,6 +253,7 @@ pub fn bank_plan(weekly: Option<&Quota>, banked: Option<&Banked>, history: &[Quo
 pub fn prune_history(mut rows: Vec<Quota>, now: f64) -> Vec<Quota> {
     rows.retain_mut(|x| {
         x.plan = None;
+        x.daily_pace = None;
         x.membership = None;
         x.observed_at > now - DAY / 2.0
     });

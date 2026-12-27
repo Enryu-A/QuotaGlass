@@ -30,6 +30,8 @@ pub struct Hand {
     pub value: String,
     pub title: String,
     pub caption: String,
+    pub target_reserve: Option<f64>,
+    pub plan_pressure: bool,
 }
 
 /// One provider's dial. The last hand is the outer ring; a shorter window goes inside it.
@@ -60,6 +62,7 @@ pub fn clock_dials(now: Local, providers: &[String]) -> Vec<Dial> {
             value: format!("{digits:02}"),
             title: title.into(),
             caption: String::new(),
+            target_reserve:None, plan_pressure:false,
         }],
         is_stale: false,
     };
@@ -162,7 +165,10 @@ impl Reading {
             } else if running_out.is_none() && main.and_then(|w| w.plan.as_ref()).is_some_and(|p| p.state == "lasts-to-reset") {
                 lines.push(note("照现在的速度", "够用到重置"));
             }
-            if let Some(budget) = main.and_then(|w| w.budget()).filter(|_| !scenario_valid(p,now)) {
+            if let Some((w,pace))=main.and_then(|w|active_pace(p,w,now).filter(|p|!p.early).map(|pace|(*w,pace))) {
+                lines.push(note("日末保留（基线后）",percent(pace.target_reserve)));
+                lines.push(note(if w.remaining<pace.target_reserve-0.5 {"已超计划线"}else{"计划内还可用"},percent((w.remaining-pace.target_reserve).max(0.))));
+            } else if let Some(budget) = main.and_then(|w| w.budget()).filter(|_| !scenario_valid(p,now)) {
                 // After a change of plan, say what it was before.
                 let before = event.filter(|e| e.budget_to.map(percent) == Some(percent(budget))).and_then(|e| e.budget_from);
                 let value = match before.map(percent).filter(|b| *b != percent(budget)) {
@@ -210,6 +216,8 @@ impl Reading {
                 value: percent(w.remaining),
                 title,
                 caption: planning_caption(p, w, now),
+                target_reserve: active_pace(p,w,now).map(|p|p.target_reserve),
+                plan_pressure: active_pace(p,w,now).is_some_and(|p|w.remaining < p.target_reserve-0.5),
             };
             // Separate pools of the same length share a ring, which follows the tighter one.
             match hands.iter_mut().find(|h| h.id == hand.id) {
@@ -230,6 +238,7 @@ impl Reading {
                 value: "—".into(),
                 title: nickname(&p.id).into(),
                 caption: waiting.into(),
+                target_reserve:None, plan_pressure:false,
             });
         }
         let dial = Dial { provider: p.id.clone(), hands, is_stale };
@@ -253,19 +262,51 @@ fn scenario_valid(p: &Provider, now: f64) -> bool {
     p.id == "codex" && p.announcement_scenario.as_ref().is_some_and(|s|
         !s.superseded && s.at > now && s.valid_until > now)
 }
+fn active_pace<'a>(p:&Provider,w:&'a Quota,now:f64)->Option<&'a crate::plan::DailyPace> {
+    let pace=w.daily_pace.as_ref()?;
+    if p.status!="live"||w.minutes()!=10080||w.observed_at>now||now-w.observed_at>=15.*MINUTE||
+       w.reset_unknown||w.reset_at<=now||(w.reset_at-pace.reset_at).abs()>120_000.||
+       !(0.0..=100.0).contains(&pace.target_reserve)||
+       pace.day_start!=crate::when::at_hour(crate::when::local(now).day,0)||
+       pace.day_end!=crate::when::next_midnight(now){return None;}
+    let early=scenario_valid(p,now);
+    if pace.early!=early||early&&p.announcement_scenario.as_ref().is_some_and(|s|(s.at-pace.horizon).abs()>120_000.) {return None;}
+    Some(pace)
+}
+pub fn compact_reset_clock(at:f64,now:f64)->String {
+    let d=crate::when::local(at);let n=crate::when::local(now);
+    if d.day==n.day {return if d.minute==0{format!("{}点重置",d.hour)}else{format!("{}:{:02}重置",d.hour,d.minute)};}
+    if d.day==n.day+1 {
+        let prefix=if (6..12).contains(&d.hour){"明早"}else{"明天"};
+        return if d.minute==0{format!("{prefix}{}点",d.hour)}else{format!("明{}:{:02}",d.hour,d.minute)};
+    }
+    roughly(at,now)
+}
+fn compact_elapsed(eta:f64,now:f64)->String {
+    let m=((eta-now)/MINUTE).ceil().max(1.);
+    if m<60.{return format!("{m}分");}let h=(m/60.).round();
+    if h<48.{return format!("{h}h");}
+    format!("{}天",(m/1440.).round())
+}
 pub fn planning_caption(p: &Provider, w: &Quota, now: f64) -> String {
     let fallback = || w.known_reset().map(|t| roughly(t, now)).unwrap_or_default();
     if p.status != "live" || w.minutes() != 10080 || w.observed_at > now ||
        now-w.observed_at >= 15.0*MINUTE || w.known_reset().is_none() { return fallback(); }
     let Some(budget) = w.budget().filter(|v| v.is_finite()) else { return fallback(); };
-    if scenario_valid(p, now) { return format!("周额可用 {}", percent(w.remaining)); }
-    let safe = format!("今日{}", percent(budget));
+    if scenario_valid(p, now) { return compact_reset_clock(p.announcement_scenario.as_ref().unwrap().at,now); }
+    let pace=active_pace(p,w,now);
+    let pressure=pace.is_some_and(|p|w.remaining<p.target_reserve-0.5);
+    let available=pace.map_or(budget,|p|(w.remaining-p.target_reserve).max(0.));
+    let safe=if pressure{"超计划".into()}else{percent(available)};
     if let Some(eta) = w.runs_out_at().filter(|t| *t > now) {
         if w.plan.as_ref().and_then(|p| p.confidence.as_deref()) == Some("medium") {
-            return format!("{safe} · {}耗尽", roughly(eta, now).replace("后", ""));
+            return format!("{safe}·{}尽", compact_elapsed(eta,now));
         }
     }
-    safe
+    if w.plan.as_ref().is_some_and(|p|p.state=="lasts-to-reset"&&p.confidence.as_deref()==Some("medium")) {
+        return format!("{safe}·够到期");
+    }
+    if pressure{"超计划".into()}else{format!("今日{safe}")}
 }
 fn recent_rate(q: &Quota, now: f64) -> Option<f64> {
     if q.observed_at > now || now-q.observed_at >= 15.0*MINUTE || q.remaining <= 0.0 ||
@@ -337,7 +378,12 @@ pub fn updated_text(state: Option<&State>, id: &str, now: f64) -> String {
 /// The tray tooltip, which Windows also reads aloud.
 pub fn summary(readings: &[Reading]) -> String {
     let parts: Vec<String> =
-        readings.iter().map(|r| format!("{} {}", r.name, r.headline.map_or("未连接".into(), percent))).collect();
+        readings.iter().map(|r| {
+            let value=r.headline.map_or("未连接".into(),percent);
+            let pace=r.dial.hands.iter().find(|h|h.target_reserve.is_some()).map(|h|
+                format!("，{}，日末保留{}{}",h.caption,percent(h.target_reserve.unwrap()),if h.plan_pressure{"，已超计划"}else{""})).unwrap_or_default();
+            format!("{} {}{}",r.name,value,pace)
+        }).collect();
     parts.join("\n")
 }
 

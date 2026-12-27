@@ -16,7 +16,13 @@ test('announced horizon is display only, not actual account reset or remaining',
  assert.equal(hint.superseded,false);
  assert.equal(p.windows[0].remaining,86);
  assert.equal(plan.deadline,reset);
- assert.ok(plan.budgetToday<2);
+ // The real conservative budget is relative to this machine's next midnight,
+ // not a Beijing-specific absolute percentage; the public schedule never changes it.
+ const local=new Date(now);
+ const midnight=new Date(local.getFullYear(),local.getMonth(),local.getDate()+1).getTime();
+ const expected=86*Math.min(1,(midnight-now)/(reset-now));
+ assert.ok(Math.abs(plan.budgetToday-expected)<1e-9);
+ assert.equal(plan.conditional,false);
 });
 test('banked, possible, untrusted, scope-restricted or missing kind not scenario',()=>{
  for(const patch of [{reset_type:'banked'},{status:'possible'},{reset_type:null},{status:null},{scope:'Plus only'},{eligible_plans:['Plus']},{excluded_plans:['Pro']},{source:{url:'https://example.com/post'}}]){
@@ -66,7 +72,7 @@ test('explicit global can defer forecast-only risk; never low or empty, unknown 
 test('explicit restrictions in the next post veto the scenario; historical Plus mention is not a restriction',()=>{
  const actual={...raw.source,text:'Plus reset got a bit stuck, but done now. Tomorrow there is another one.'};
  assert.ok(announcementScenario(p,parse({source:actual}),null,now));
- for(const text of ['Tomorrow is Plus-only.','Tomorrow only for Plus users','Not for Pro.','Exclusive to Enterprise users','Not all accounts.']){
+ for(const text of ['Tomorrow is Plus-only.','Tomorrow only for Plus users','Not for Pro.','Exclusive to Enterprise users','Not all accounts.','Tomorrow is limited to the ChatGPT Plus plan.','Reserved for Pro users.','Only available to Plus users.','Restricted to Enterprise accounts.','Available exclusively for Plus.','All users except for Pro.','Excluding ChatGPT Pro.','Plus users only.']){
     assert.equal(announcementScenario(p,parse({source:{...raw.source,text},scope:'global'}),null,now),null);
  }
  assert.equal(announcementScenario(p,parse({tweet_text:'Tomorrow is only Pro.'}),null,now),null);
@@ -93,4 +99,19 @@ test('weekly scenario never overrides short-window scarcity, actual new weekly c
  assert.equal(after.events.some(e=>e.to===100),false);
  const again=detectEvents({...after,providers:[dual],announcements:{},now:at+HOUR+1});
  assert.equal(again.events.filter(e=>e.kind==='schedule-missed').length,1);
+});
+
+test('explicit canceled or withdrawn schedules revoke the announced time once even if the old future timestamp remains',async()=>{
+ const {detectEvents}=await import('../src/resets.mjs');
+ const active=parse(), first=detectEvents({providers:[p],announcements:{codex:{scheduled:active}},now});
+ for(const status of ['cancelled','canceled','withdrawn','revoked','aborted',' Cancelled ']){
+   const canceled=parse({status});
+   assert.equal(canceled,null,status);
+   assert.equal(announcementScenario(p,canceled,null,now),null,status);
+   const after=detectEvents({...first,providers:[p],announcements:{codex:{scheduled:canceled}},now:now+1000});
+   assert.equal(after.events.filter(e=>e.kind==='schedule-cancelled').length,1,status);
+   assert.equal(after.baseline.codex.scheduled,undefined,status);
+   const again=detectEvents({...after,providers:[p],announcements:{codex:{scheduled:canceled}},now:now+2000});
+   assert.equal(again.events.filter(e=>e.kind==='schedule-cancelled').length,1,status);
+ }
 });

@@ -167,12 +167,19 @@ fn explicit_restriction(next: &Value)->bool {
         .into_iter().filter_map(Value::as_str).any(|text| {
             let text=text.to_ascii_lowercase();
             let words:Vec<_>=text.split(|c:char| !c.is_ascii_alphanumeric()).filter(|x| !x.is_empty()).collect();
+            let plan_at = |mut i: usize| {
+                while words.get(i).is_some_and(|w| ["the","chatgpt","codex"].contains(w)) { i+=1; }
+                words.get(i).is_some_and(|w| plan(w))
+            };
+            let target_at = |i: usize| words.get(i).is_some_and(|w| ["to","for"].contains(w)) && plan_at(i+1);
             words.iter().enumerate().any(|(i,t)| {
                 let a=words.get(i+1).copied().unwrap_or("");
                 let b=words.get(i+2).copied().unwrap_or("");
-                (plan(t) && a=="only") || (*t=="only" && (plan(a) || a=="for" && plan(b))) ||
-                (*t=="not" && (a=="for" && plan(b) || a=="all")) ||
-                (*t=="exclusive" && a=="to" && plan(b))
+                (plan(t) && (a=="only" || ["users","members","accounts","plan","subscribers"].contains(&a) && b=="only")) ||
+                (*t=="only" && (plan_at(i+1) || target_at(i+1) || a=="available" && target_at(i+2))) ||
+                (*t=="not" && (a=="for" && plan_at(i+2) || a=="all" || a=="available" && target_at(i+2))) ||
+                (["limited","restricted","reserved","exclusive","exclusively"].contains(t) && target_at(i+1)) ||
+                (["except","excluding","exclude","excludes"].contains(t) && (plan_at(i+1) || target_at(i+1)))
             })
         })
 }
@@ -215,7 +222,9 @@ pub fn parse_announcement(id: &str, body: &Value, previous: Option<&Feed>, now: 
     // Only a dated, official and recent promise of a real reset is worth telling.
     let scheduled = link(next, &["tweet_url", "url"]).and_then(|url| {
         let at = epoch_ms(first(next, &["scheduled_for", "expectedBy", "scheduled_at", "expected_at"]))?;
-        let is_plain = !is_banked(next) && next["status"] != "possible";
+        let inactive = next["status"].as_str().is_some_and(|s|
+            ["possible","cancelled","canceled","withdrawn","revoked","aborted"].contains(&s.trim().to_ascii_lowercase().as_str()));
+        let is_plain = !is_banked(next) && !inactive;
         let in_time = at > now && at < now + 7.0 * DAY && said <= now && said > now - 7.0 * DAY;
         let broad = |v: &Value| v.is_null() || v.as_str().is_some_and(|x|
             ["global","all","everyone","all accounts","all users"].contains(&x.to_ascii_lowercase().as_str()));

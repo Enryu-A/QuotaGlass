@@ -34,7 +34,8 @@ export function parseAnnouncement(id, body, previous = null, now = Date.now()) {
   const said = epochMs(next?.announced_at ?? next?.observed_at ?? next?.announcedAt) ?? now;
   const link = next?.source?.url ?? next?.tweet_url ?? next?.url;
   // Only a dated, official and recent promise of a real reset is worth planning around.
-  const scheduled = next && official(link) && (next.reset_type ?? next.type) !== 'banked' && next.status !== 'possible'
+  const inactive = ['possible','cancelled','canceled','withdrawn','revoked','aborted'].includes(String(next?.status??'').trim().toLowerCase());
+  const scheduled = next && official(link) && (next.reset_type ?? next.type) !== 'banked' && !inactive
     && when > now && when < now + 7 * DAY && said <= now && said > now - 7 * DAY
     ? { at: when, url: link, checkedAt: now, scenarioEligible: id === "codex" && scenarioEligible(next), global: (next.reset_type ?? next.type) === "global" || ["global","all","everyone","all accounts","all users"].includes(String(next.scope??"").toLowerCase()) }
     : null;
@@ -59,10 +60,18 @@ function explicitRestriction(next) {
   return texts.some(text=>{
     if(typeof text!=='string')return false;
     const tokens=text.toLowerCase().match(/[a-z0-9]+/g)??[];
-    return tokens.some((t,i)=> (plans.has(t) && tokens[i+1]==='only') ||
-      (t==='only' && (plans.has(tokens[i+1]) || tokens[i+1]==='for' && plans.has(tokens[i+2]))) ||
-      (t==='not' && (tokens[i+1]==='for' && plans.has(tokens[i+2]) || tokens[i+1]==='all')) ||
-      (t==='exclusive' && tokens[i+1]==='to' && plans.has(tokens[i+2])));
+    const planAt=i=>{
+      while(['the','chatgpt','codex'].includes(tokens[i]))i++;
+      return plans.has(tokens[i]);
+    };
+    const targetAt=i=>['to','for'].includes(tokens[i]) && planAt(i+1);
+    return tokens.some((t,i)=> (plans.has(t) && (tokens[i+1]==='only' ||
+          ['users','members','accounts','plan','subscribers'].includes(tokens[i+1]) && tokens[i+2]==='only')) ||
+      (t==='only' && (planAt(i+1) || targetAt(i+1) || tokens[i+1]==='available' && targetAt(i+2))) ||
+      (t==='not' && (tokens[i+1]==='for' && planAt(i+2) || tokens[i+1]==='all' ||
+          tokens[i+1]==='available' && targetAt(i+2))) ||
+      (['limited','restricted','reserved','exclusive','exclusively'].includes(t) && targetAt(i+1)) ||
+      (['except','excluding','exclude','excludes'].includes(t) && (planAt(i+1) || targetAt(i+1))));
   });
 }
 

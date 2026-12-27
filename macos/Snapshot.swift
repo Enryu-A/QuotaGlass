@@ -8,6 +8,11 @@ struct Plan: Decodable {
     var confidence: String?
 }
 
+struct DailyPace: Decodable {
+    let dayStart, dayEnd, resetAt, horizon: Double
+    let early: Bool
+    let anchorAt, anchorRemaining, targetReserve: Double
+}
 struct Quota: Decodable, Identifiable {
     let id: String
     let label: String
@@ -17,6 +22,7 @@ struct Quota: Decodable, Identifiable {
     let durationMinutes: Int?
     let group: String?
     let plan: Plan?
+    var dailyPace: DailyPace?
 
     var name: String {
         durationMinutes.map(durationName) ?? label
@@ -256,6 +262,8 @@ struct Hand: Equatable {
     let value: String
     let title: String
     let caption: String
+    var targetReserve: Double?
+    var planPressure = false
 }
 
 /// One provider. Its longest window is the outer ring, a shorter one goes inside.
@@ -329,7 +337,9 @@ struct Reading: Identifiable {
             let window = live.filter { $0.name == length }.min { $0.remaining < $1.remaining }!
             return Hand(
                 id: provider.id + length, remaining: min(max(window.remaining, 0), 100),
-                value: percent(window.remaining), title: length, caption: planningCaption(provider, window: window, now: now)
+                value: percent(window.remaining), title: length, caption: planningCaption(provider, window: window, now: now),
+                targetReserve: activePace(provider, window: window, now: now)?.targetReserve,
+                planPressure: activePace(provider, window: window, now: now).map { window.remaining < $0.targetReserve - 0.5 } ?? false
             )
         }
         let shorter = hands.dropLast().min { $0.remaining! < $1.remaining! }
@@ -374,7 +384,10 @@ struct Reading: Identifiable {
             } else if runningOut == nil, budgetWindow?.plan?.state == "lasts-to-reset" {
                 lines.append(.note("照现在的速度", "够用到重置"))
             }
-            if provider.announcementScenario?.valid(now: now) != true,
+            if let w = budgetWindow, let pace = activePace(provider, window: w, now: now), !pace.early {
+                lines.append(.note("日末保留（基线后）", percent(pace.targetReserve)))
+                lines.append(.note(w.remaining < pace.targetReserve - 0.5 ? "已超计划线" : "计划内还可用", percent(max(0,w.remaining-pace.targetReserve))))
+            } else if provider.announcementScenario?.valid(now: now) != true,
                let budget = budgetWindow?.plan?.budgetToday {
                 // For a day after a reset or a new credit, the plan also says where it came from.
                 let before = event?.budgetFrom.map(percent)
@@ -439,19 +452,60 @@ func resetClock(_ ms: Double, now: Double, calendar: Calendar = .current) -> Str
 }
 
 /// The compact line replaces only the weekly clock; account countdown stays in detail.
+func activePace(_ provider: Provider, window: Quota, now: Double) -> DailyPace? {
+    guard provider.status == "live", window.durationMinutes == 10080,
+          let observed = window.observedAt, observed <= now, now-observed < 15*60000,
+          let p = window.dailyPace, (0...100).contains(p.targetReserve),
+          abs(window.resetAt-p.resetAt)<=120000, window.resetAt>now else { return nil }
+    let clock = Calendar.current, date = Date(timeIntervalSince1970: now/1000)
+    let start = clock.startOfDay(for: date)
+    guard let end = clock.date(byAdding:.day,value:1,to:start),
+          p.dayStart == start.timeIntervalSince1970*1000, p.dayEnd == end.timeIntervalSince1970*1000 else { return nil }
+    let scenario = provider.announcementScenario
+    let early = scenario?.valid(now:now) == true
+    guard p.early == early, !early || abs(p.horizon-scenario!.at)<=120000 else { return nil }
+    return p
+}
+func compactResetClock(_ at: Double, now: Double) -> String {
+    let calendar = Calendar.current
+    let date = Date(timeIntervalSince1970:at/1000), current = Date(timeIntervalSince1970:now/1000)
+    let parts=calendar.dateComponents([.hour,.minute],from:date)
+    let hour=parts.hour ?? 0, minute=parts.minute ?? 0
+    if calendar.isDate(date,inSameDayAs:current) {
+        return minute==0 ? "\(hour)点重置" : String(format:"%d:%02d重置",hour,minute)
+    }
+    if let tomorrow=calendar.date(byAdding:.day,value:1,to:current),calendar.isDate(date,inSameDayAs:tomorrow) {
+        let prefix=(6..<12).contains(hour) ? "明早" : "明天"
+        return minute==0 ? prefix+"\(hour)点" : String(format:"明%d:%02d",hour,minute)
+    }
+    return shortCountdown(at,now:now)
+}
+func compactElapsed(_ eta:Double, now:Double) -> String {
+    let minutes=max(1,Int(((eta-now)/60000).rounded(.up)))
+    if minutes<60 {return "\(minutes)分"}
+    let hours=Int((Double(minutes)/60).rounded())
+    if hours<48 {return "\(hours)h"}
+    return "\(Int((Double(minutes)/1440).rounded()))天"
+}
 func planningCaption(_ provider: Provider, window: Quota, now: Double) -> String {
     let countdown = shortCountdown(window.resetAt, now: now)
     guard provider.status == "live", window.durationMinutes == 10080,
           let seen = window.observedAt, seen <= now, now-seen < 15*60000,
           let budget = window.plan?.budgetToday, budget.isFinite else { return countdown }
-    if provider.id == "codex", provider.announcementScenario?.valid(now: now) == true {
-        return "周额可用 " + percent(window.remaining)
+    if provider.id == "codex", let scenario=provider.announcementScenario, scenario.valid(now: now) {
+        return compactResetClock(scenario.at,now:now)
     }
-    let safe = "今日" + percent(budget)
+    let pace=activePace(provider,window:window,now:now)
+    let pressure=pace.map {window.remaining < $0.targetReserve-0.5} ?? false
+    let available=pace.map {max(0,window.remaining-$0.targetReserve)} ?? budget
+    let safe = pressure ? "超计划" : percent(available)
     if let eta = window.runsOutAt, eta > now, window.plan?.confidence == "medium" {
-        return safe + " · " + shortCountdown(eta, now: now).replacingOccurrences(of: "后", with: "") + "耗尽"
+        return safe + "·" + compactElapsed(eta,now:now) + "尽"
     }
-    return safe
+    if window.plan?.state == "lasts-to-reset", window.plan?.confidence == "medium" {
+        return safe + "·够到期"
+    }
+    return pressure ? "超计划" : "今日" + safe
 }
 func recentRate(_ q: Quota, now: Double) -> Double? {
     guard let at = q.observedAt, at <= now, now-at < 15*60000,

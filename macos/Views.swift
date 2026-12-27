@@ -901,6 +901,10 @@ final class PanelView: NSView {
                     opening: max(0, min(1, spot.opening)), tint: isLow ? .red : isOuter ? .of(id) : Tint.of(id).inner,
                     isLow: isLow, look: look, glow: light ?? glow
                 )
+                if !isClock, isOuter, let reserve=hand.targetReserve {
+                    drawPlanMarker(.outer, reserve: reserve, pressure: hand.planPressure,
+                        opening: max(0,min(1,spot.opening)), look: look, phase: glow.partyPhase)
+                }
             }
             drawFestival(look, opening: max(0, min(1, spot.opening)), age: glow.age)
             NSGraphicsContext.restoreGraphicsState()
@@ -1286,7 +1290,9 @@ final class PanelView: NSView {
         }
         let dials = readings.map { reading in
             element(reading.name, reading.dial.hands.map {
-                $0.remaining == nil ? $0.caption : "\($0.title)剩余 \($0.value)，\($0.caption)重置"
+                if $0.remaining == nil { return $0.caption }
+                let plan=$0.targetReserve.map { "，计划线建议日末保留 \(percent($0))" } ?? ""
+                return "\($0.title)剩余 \($0.value)，\($0.caption)" + plan + ($0.planPressure ? "，已超计划" : "")
             }.joined(separator: "；"), "展开或收起明细", dialArea(reading.id)) { [weak self] in self?.toggle(reading.id) }
         }
         let dots = choices.enumerated().map { index, choice in

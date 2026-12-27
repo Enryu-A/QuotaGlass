@@ -1,6 +1,6 @@
 //! One refresh: read every source, plan, explain changes, save. Runs in a short-lived process of its own.
 
-use crate::plan::{bank_plan, bin, forecast, prune_history, Quota};
+use crate::plan::{bank_plan, bin, forecast, prune_history, daily_pace, Quota};
 use crate::resets::*;
 use crate::sources::{self, data_dir, provider, read_json, write_json};
 use crate::when::{HOUR, MINUTE};
@@ -66,6 +66,10 @@ pub fn assemble(readings: Readings, previous: Option<State>, history: &[Quota], 
         let schedule = feeds.get(&p.id).and_then(|f| f.scheduled.as_ref()?.as_ref());
         p.scheduled_reset = schedule.map(|s| s.at);
         p.announcement_scenario = announcement_scenario(p, schedule, old, now);
+        for w in &mut p.windows {
+            let before=old.and_then(|p|p.windows.iter().find(|x|x.id==w.id));
+            w.daily_pace=daily_pace(w,before,history,now,p.announcement_scenario.as_ref(),p.status=="live");
+        }
     }
 
     let (baseline, events) = detect_events(&providers, Some(&feeds), previous.baseline.as_ref(), &previous.events, now);

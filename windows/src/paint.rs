@@ -1013,6 +1013,7 @@ struct Look {
     lit: f64,
     low: bool,
     glow: Glow,
+    plan_marker: Option<(f64,bool)>,
 }
 
 /// How much a dial grows under the pointer.
@@ -1051,6 +1052,25 @@ fn ring(canvas: &mut Canvas, palette: [[f64; 3]; 2], festival: Festival, look: &
         }
         let point = |p: (f64, f64)| (x + p.0 * zoom, y + p.1 * zoom);
         canvas.stroke(point(inner), point(outer), (1.5 + 0.55 * share) * zoom, color, alpha * strength * left);
+    }
+    if let Some((reserve,pressure))=look.plan_marker {
+        let target=(reserve*MARKS as f64/100.).round().clamp(0.,(MARKS-1) as f64) as usize;
+        let mut best=None;
+        'nearest: for step in 0..MARKS {
+            for index in [target.checked_sub(step),target.checked_add(step).filter(|i|*i<MARKS)].into_iter().flatten() {
+                let (inner,outer,visible)=festival.gauge_mark(index,look.band,0.,glow.party_phase,gauge);
+                if visible>0.6 {best=Some((inner,outer));break 'nearest;}
+            }
+        }
+        if let Some((inner,outer))=best {
+            let (dx,dy)=(outer.0-inner.0,outer.1-inner.1);
+            let length=dx.hypot(dy);
+            if length>0. {
+                let point=|d:f64|(x+(outer.0+dx/length*d)*zoom,y+(outer.1+dy/length*d)*zoom);
+                canvas.stroke(point(0.7),point(5.0),3.8*zoom,[0.05,0.07,0.12],0.85*strength);
+                canvas.stroke(point(0.7),point(5.0),1.9*zoom,if pressure{[1.,0.32,0.29]}else{WHITE},strength);
+            }
+        }
     }
 }
 
@@ -1381,6 +1401,7 @@ impl Scene<'_> {
                     lit: marks.clamp(0.0, MARKS as f64),
                     low: !self.is_clock && target <= 10.0,
                     glow: pose.glows[i],
+                    plan_marker: if !self.is_clock && i==outer {hand.target_reserve.map(|v|(v,hand.plan_pressure))}else{None},
                 });
                 if i == dial.tightest() {
                     number = if self.is_still(hand, *level) { hand.value.clone() } else { percent(*level) };
