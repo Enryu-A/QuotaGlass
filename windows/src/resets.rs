@@ -1,6 +1,6 @@
 //! Public reset announcements, and why an allowance changed. The rules match `src/resets.mjs`.
 
-use crate::advice::{fresh, risk, depleting};
+use crate::advice::{fresh, planning_risk, depleting};
 use crate::plan::{epoch_ms, BankPlan, Banked, Quota, Schedule};
 use crate::when::{DAY, HOUR, MINUTE};
 use serde::{Deserialize, Deserializer, Serialize};
@@ -49,6 +49,37 @@ pub struct Provider {
     pub public_card: Option<PublicCard>,
     /// When an official post says the next reset comes. Shown, never budgeted.
     pub scheduled_reset: Option<f64>,
+    pub announcement_scenario: Option<AnnouncementScenario>,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AnnouncementScenario {
+    pub at: f64,
+    pub url: String,
+    pub superseded: bool,
+    pub global: bool,
+    pub valid_until: f64,
+}
+
+/// Display-only conditional scenario; does not touch any account quota or forecast.
+pub fn announcement_scenario(provider: &Provider, schedule: Option<&Schedule>, previous: Option<&Provider>, now: f64) -> Option<AnnouncementScenario> {
+    let schedule = schedule.filter(|s| provider.id == "codex" && s.scenario_eligible && s.at > now)?;
+    let checked = schedule.checked_at.filter(|t| t.is_finite() && *t <= now)?;
+    let old = previous.and_then(|p| p.announcement_scenario.as_ref())
+        .filter(|s| s.at == schedule.at && s.url == schedule.url);
+    let mut weeks = provider.windows.iter().filter(|w| w.duration_minutes == Some(10080));
+    let w = weeks.next().filter(|_| weeks.next().is_none());
+    let superseded = old.is_some_and(|s| s.superseded) || previous.is_some_and(|p|
+        p.scheduled_reset == Some(schedule.at) && (p.announcement_scenario.is_none() || old.is_some()) && provider.status == "live" &&
+        w.is_some_and(|w| p.windows.iter().find(|x| x.id == w.id).is_some_and(|before|
+            w.observed_at > before.observed_at && ((w.reset_at - before.reset_at).abs() > 120_000.0 ||
+            (w.remaining >= 95.0 && w.remaining - before.remaining >= 20.0)))));
+    let valid_until = w.filter(|w| provider.status == "live" && !superseded && !w.reset_unknown &&
+        w.observed_at.is_finite() && w.observed_at <= now && w.reset_at > schedule.at &&
+        (0.0..=100.0).contains(&w.remaining)).map_or(0.0, |w|
+            schedule.at.min(checked + 15.0*MINUTE).min(w.observed_at + 15.0*MINUTE));
+    Some(AnnouncementScenario { at: schedule.at, url: schedule.url.clone(), superseded, global: schedule.global, valid_until })
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
@@ -59,6 +90,10 @@ pub struct Event {
     pub kind: String,
     pub at: f64,
     pub duration_minutes: Option<i64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub window_id: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub window_reset_at: Option<f64>,
     pub from: Option<f64>,
     pub to: Option<f64>,
     pub budget_from: Option<f64>,
@@ -125,6 +160,23 @@ fn is_official(id: &str, url: &str) -> bool {
     }
 }
 
+/// Only explicit plan restrictions, not an incidental historical plan name.
+fn explicit_restriction(next: &Value)->bool {
+    let plan = |x: &str| ["plus","pro","free","team","business","enterprise","edu","go","starter","everyone","all"].contains(&x);
+    [&next["text"],&next["tweet_text"],&next["tweetText"],&next["source"]["text"],&next["source"]["tweet_text"],&next["source"]["tweetText"]]
+        .into_iter().filter_map(Value::as_str).any(|text| {
+            let text=text.to_ascii_lowercase();
+            let words:Vec<_>=text.split(|c:char| !c.is_ascii_alphanumeric()).filter(|x| !x.is_empty()).collect();
+            words.iter().enumerate().any(|(i,t)| {
+                let a=words.get(i+1).copied().unwrap_or("");
+                let b=words.get(i+2).copied().unwrap_or("");
+                (plan(t) && a=="only") || (*t=="only" && (plan(a) || a=="for" && plan(b))) ||
+                (*t=="not" && (a=="for" && plan(b) || a=="all")) ||
+                (*t=="exclusive" && a=="to" && plan(b))
+            })
+        })
+}
+
 /// Both shapes of page in one: what was posted last, a public credit still usable, and a reset promised for later.
 pub fn parse_announcement(id: &str, body: &Value, previous: Option<&Feed>, now: f64) -> Feed {
     fn first<'a>(entry: &'a Value, names: &[&str]) -> &'a Value {
@@ -165,7 +217,18 @@ pub fn parse_announcement(id: &str, body: &Value, previous: Option<&Feed>, now: 
         let at = epoch_ms(first(next, &["scheduled_for", "expectedBy", "scheduled_at", "expected_at"]))?;
         let is_plain = !is_banked(next) && next["status"] != "possible";
         let in_time = at > now && at < now + 7.0 * DAY && said <= now && said > now - 7.0 * DAY;
-        (is_plain && in_time).then_some(Schedule { at, url })
+        let broad = |v: &Value| v.is_null() || v.as_str().is_some_and(|x|
+            ["global","all","everyone","all accounts","all users"].contains(&x.to_ascii_lowercase().as_str()));
+        let scenario_eligible = id == "codex" &&
+            ["regular","global"].contains(&first(next, &["reset_type","type"]).as_str().unwrap_or("")) &&
+            ["scheduled","announced","confirmed"].contains(&next["status"].as_str().unwrap_or("")) &&
+            ["scope","plans","tiers","eligible_plans","eligiblePlans","membership"]
+                .iter().all(|k| broad(&next[*k])) &&
+            ["excluded_plans","excludedPlans"].iter().all(|k| next[*k].is_null() || next[*k].as_array().is_some_and(|v| v.is_empty())) &&
+            !explicit_restriction(next);
+        let global = first(next, &["reset_type","type"]) == "global" ||
+            next["scope"].as_str().is_some_and(|x| ["global","all","everyone","all accounts","all users"].contains(&x.to_ascii_lowercase().as_str()));
+        (is_plain && in_time).then_some(Schedule { at, url, checked_at: Some(now), scenario_eligible, global })
     });
     Feed { latest, card, scheduled: Some(scheduled) }
 }
@@ -296,13 +359,13 @@ pub fn detect_events(
                     }
                 }
 
-                let crossed = |w: &&Quota| live && old.windows.contains_key(&w.id) && risk(w,now)>last_risk(w);
-                let highest = p.windows.iter().filter(crossed).map(|w| risk(w,now)).max().unwrap_or(0);
-                if let Some(w) = longest(p.windows.iter().filter(crossed).filter(|w| risk(w,now)==highest)) {
+                let crossed = |w: &&Quota| live && old.windows.contains_key(&w.id) && planning_risk(p,w,now)>last_risk(w);
+                let highest = p.windows.iter().filter(crossed).map(|w| planning_risk(p,w,now)).max().unwrap_or(0);
+                if let Some(w) = longest(p.windows.iter().filter(crossed).filter(|w| planning_risk(p,w,now)==highest)) {
                     let kind=match highest {3=>"empty",2=>"low",_=>"depleting"};
                     found.push(Event {
-                        duration_minutes:w.duration_minutes, left:Some(w.remaining), reset_at:w.known_reset(),
-                        runs_out_at:if depleting(w,now,true) {w.runs_out_at()} else {None},
+                        duration_minutes:w.duration_minutes, window_id:Some(w.id.clone()), window_reset_at:Some(w.reset_at),
+                        left:Some(w.remaining), reset_at:w.known_reset(), runs_out_at:if depleting(w,now,true) {w.runs_out_at()} else {None},
                         ..event(kind)
                     });
                 }
@@ -321,7 +384,7 @@ pub fn detect_events(
             for w in p.windows.iter().filter(|w| fresh(w,now)) {
                 current.windows.insert(
                     w.id.clone(),
-                    Reading { remaining: w.remaining, reset_at: w.reset_at, budget: w.budget(), risk: Some(last_risk(w).max(risk(w,now))) },
+                    Reading { remaining: w.remaining, reset_at: w.reset_at, budget: w.budget(), risk: Some(last_risk(w).max(planning_risk(p,w,now))) },
                 );
             }
             current.cards = count.or(current.cards);

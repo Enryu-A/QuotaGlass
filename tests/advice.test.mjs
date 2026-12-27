@@ -64,3 +64,14 @@ test('only fresh account-held expiry can remind; public announcement alone is no
  assert.deepEqual(first.events.map(e=>e.kind),['card-expiring']);
  assert.deepEqual(detectEvents({...first,providers:[live],now:now+1}).events,first.events);
 });
+
+test('queued quota events retain the exact window and cycle despite shared durations',()=>{
+ const reset=now+10080*min, initial=p('codex',[w(50,{id:'left',resetAt:reset}),w(50,{id:'right',resetAt:reset})]);
+ const before=detectEvents({providers:[initial],announcements:{},now});
+ const current=p('codex',[w(14,{id:'left',resetAt:reset,observedAt:now+1}),w(40,{id:'right',resetAt:reset,observedAt:now+1})]);
+ const event=detectEvents({...before,providers:[current],announcements:{},now:now+1}).events.at(-1);
+ assert.equal(event.kind,'low');
+ assert.equal(event.windowId,'left');
+ assert.equal(event.windowResetAt,reset);
+ assert.equal(event.left,14);
+});

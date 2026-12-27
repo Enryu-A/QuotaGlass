@@ -1,0 +1,68 @@
+import Foundation
+
+// Pure notification regression harness, independent of AppKit or actual account files.
+// swiftc macos/Snapshot.swift macos/tests/notice.swift -o /tmp/quotaglass-notice && /tmp/quotaglass-notice
+@main struct NoticeHarness {
+    static func main() throws {
+        let now = 1_798_122_000_000.0
+        let cycle = now + 3600000
+        let decoder = JSONDecoder()
+        func event(_ id: String? = "w", reset: Double? = nil, kind: String = "low") throws -> QuotaEvent {
+            var fields: [String: Any] = ["id": "risk", "provider": "codex", "kind": kind,
+                "at": now, "durationMinutes": 10080, "left": 15, "resetAt": cycle]
+            if let id { fields["windowId"] = id; fields["windowResetAt"] = reset ?? cycle }
+            return try decoder.decode(QuotaEvent.self, from: JSONSerialization.data(withJSONObject: fields))
+        }
+        func snapshot(_ id: String = "w", reset: Double? = nil, remaining: Double = 14, global: Bool? = nil, hasPlan: Bool = false) throws -> Snapshot {
+            var window: [String: Any] = ["id": id, "label": "7d", "remaining": remaining,
+                "resetAt": reset ?? cycle, "observedAt": now, "durationMinutes": 10080]
+            if hasPlan {
+                window["plan"] = ["state": "depleting", "eta": now+1800000, "deadline": reset ?? cycle,
+                                  "budgetToday": 1, "confidence": "medium"] as [String: Any]
+            }
+            var provider: [String: Any] = ["id": "codex", "name": "Codex", "status": "live", "windows": [window]]
+            if let global {
+                provider["scheduledReset"] = now+600000
+                provider["announcementScenario"] = ["at": now+600000, "validUntil": now+900000,
+                    "global": global, "superseded": false] as [String: Any]
+            }
+            return try decoder.decode(Snapshot.self, from: JSONSerialization.data(withJSONObject:
+                ["updatedAt": now, "providers": [provider]]))
+        }
+        let queued = try event()
+        let current = try snapshot()
+        let actual = current.currentNotice(queued, now: now)
+        precondition(actual?.left == 14 && queued.left == 15)
+        precondition(actual?.notice(now: now).contains("14%") == true)
+        let wrongPool = try snapshot("other-pool")
+        precondition(wrongPool.currentNotice(queued, now: now) == nil)
+        let newCycle = try snapshot(reset: cycle + 3600000)
+        precondition(newCycle.currentNotice(queued, now: now) == nil)
+        let rounded = try snapshot(reset: cycle + 60000)
+        precondition(rounded.currentNotice(queued, now: now)?.resetAt == cycle + 60000)
+        let restored = try snapshot(remaining: 100)
+        precondition(restored.currentNotice(queued, now: now) == nil)
+        precondition(current.currentNotice(queued, now: now + 15 * 60000) == nil)
+        let old = try event(nil)
+        precondition(current.currentNotice(old, now: now) == nil)
+        let forecast = try event(kind:"depleting")
+        let global = try snapshot(remaining:86,global:true,hasPlan:true)
+        let unknown = try snapshot(remaining:86,global:false,hasPlan:true)
+        precondition(global.currentNotice(forecast, now: now) == nil)
+        precondition(unknown.currentNotice(forecast, now: now) != nil)
+        let lowGlobal = try snapshot(remaining:14,global:true,hasPlan:true)
+        precondition(lowGlobal.currentNotice(queued, now: now) != nil)
+        let empty = try event(kind:"empty")
+        let emptyGlobal = try snapshot(remaining:0,global:true,hasPlan:true)
+        precondition(emptyGlobal.currentNotice(empty, now: now) != nil)
+        let provider=global.providers[0], w=provider.windows[0]
+        precondition(planningCaption(provider,window:w,now:now)=="公告前周额86%")
+        precondition(planningCaption(provider,window:w,now:now+600001) != "公告前周额86%")
+        precondition(w.resetAt == cycle && w.remaining == 86 && w.plan?.budgetToday == 1)
+        let short = try decoder.decode(Quota.self, from: JSONSerialization.data(withJSONObject:[
+            "id":"5h","label":"5h","remaining":1,"resetAt":now+3600000,"observedAt":now,"durationMinutes":300]))
+        precondition(!planningCaption(provider,window:short,now:now).contains("86%"))
+        precondition(short.remaining == 1)
+        print("Quota notice identity, current text, global planning guard, caption and actual balance checks passed")
+    }
+}

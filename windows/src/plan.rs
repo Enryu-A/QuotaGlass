@@ -93,6 +93,12 @@ pub struct Schedule {
     pub at: f64,
     #[serde(default)]
     pub url: String,
+    #[serde(default, rename = "checkedAt")]
+    pub checked_at: Option<f64>,
+    #[serde(default, rename = "scenarioEligible")]
+    pub scenario_eligible: bool,
+    #[serde(default)]
+    pub global: bool,
 }
 
 /// Seconds, milliseconds or ISO text, as milliseconds.

@@ -277,7 +277,7 @@ final class StatusIcon: NSObject {
     private var closing: Timer?
     /// Something is being dragged, so the capsule waits its turn.
     var isBusy: () -> Bool = { false }
-    var allowsQuotaNotice: (QuotaEvent) -> Bool = { _ in true }
+    var quotaNotice: (QuotaEvent) -> String? = { _ in nil }
     private static let holdTime = 6.0, iconSize = 22.0
 
     /// The provider an open capsule is about.
@@ -320,7 +320,13 @@ final class StatusIcon: NSObject {
 
     private func next(attempt: Int = 0) {
         guard showing == nil else { return }
-        waiting.removeAll { notice in notice.quotaEvent.map { !allowsQuotaNotice($0) } ?? false }
+        waiting = waiting.compactMap { notice in
+            guard let event = notice.quotaEvent else { return notice }
+            guard let text = quotaNotice(event) else { return nil }
+            return Notice(text: NSAttributedString(string: text, attributes: [
+                .font: NSFont.menuBarFont(ofSize: 0), .foregroundColor: NSColor.black,
+            ]), provider: notice.provider, quotaEvent: event)
+        }
         guard let notice = waiting.first else { return }
         guard !isBusy() else {
             DispatchQueue.main.asyncAfter(deadline: .now() + 0.3) { [weak self] in self?.next() }
@@ -430,10 +436,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         icon.item.button?.action = #selector(statusClicked)
         icon.item.button?.sendAction(on: [.leftMouseDown, .rightMouseDown])
 
-        icon.allowsQuotaNotice = { [weak self] event in
-            guard let self else { return false }
-            return model.still || (allowsQuotaNotice() &&
-                model.snapshot?.currentNotice(event, now: Date().timeIntervalSince1970 * 1000) == true)
+        icon.quotaNotice = { [weak self] event in
+            guard let self else { return nil }
+            let now = Date().timeIntervalSince1970 * 1000
+            if model.still { return event.notice(now: now) }
+            guard allowsQuotaNotice(), let current = model.snapshot?.currentNotice(event, now: now) else { return nil }
+            return current.notice(now: now)
         }
         icon.isBusy = { [weak self] in self?.popup?.view.isPulling == true || self?.desktop?.view.isPulling == true }
         model.onLook = { [weak self] in

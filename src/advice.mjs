@@ -14,6 +14,12 @@ export function quotaRisk(w, now) {
  if(!freshQuota(w,now))return 0;
  return w.remaining===0?3:w.remaining<=15?2:depleting(w,now)?1:0;
 }
+// A confirmed global scenario may make a later forecast-only risk moot; absolute low/empty never disappear.
+export function planningRisk(provider, w, now) {
+ const risk=quotaRisk(w,now), s=provider.announcementScenario;
+ return risk===1 && provider.id==='codex' && w.durationMinutes===10080 && s?.global===true && !s.superseded &&
+    s.at>now && s.validUntil>now && w.plan.eta>=s.at ? 0 : risk;
+}
 export function strategyAdvice(providers, now) {
  const eligible=p=>p?.status==='live' && p.windows.length>0 && p.windows.every(w=>freshQuota(w,now)&&!w.resetUnknown);
  const options=providers.filter(p=>eligible(p)&&p.windows.every(w=>w.remaining>=40&&!depleting(w,now,false)))
@@ -21,7 +27,7 @@ export function strategyAdvice(providers, now) {
     (a.id<b.id?-1:a.id>b.id?1:0));
  return providers.map(p=>{
   if(p.status!=='live')return {...p,suggestion:null};
-  const risk=p.windows.filter(w=>freshQuota(w,now)&&!w.resetUnknown&&quotaRisk(w,now)>0);
+  const risk=p.windows.filter(w=>freshQuota(w,now)&&!w.resetUnknown&&planningRisk(p,w,now)>0);
   const alternative=options.find(q=>q.id!==p.id);
   if(!risk.length||!alternative)return {...p,suggestion:null};
   const validUntil=Math.min(...[...risk,...alternative.windows].map(w=>Math.min(w.resetAt,w.observedAt+FRESH,

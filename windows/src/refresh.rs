@@ -63,13 +63,15 @@ pub fn assemble(readings: Readings, previous: Option<State>, history: &[Quota], 
             keep_known_reset(w, old, now);
             w.plan = Some(forecast(w, history, now));
         }
+        let schedule = feeds.get(&p.id).and_then(|f| f.scheduled.as_ref()?.as_ref());
+        p.scheduled_reset = schedule.map(|s| s.at);
+        p.announcement_scenario = announcement_scenario(p, schedule, old, now);
     }
 
     let (baseline, events) = detect_events(&providers, Some(&feeds), previous.baseline.as_ref(), &previous.events, now);
     for p in &mut providers {
         let feed = feeds.get(&p.id);
         let card = feed.and_then(|f| f.card.as_ref());
-        p.scheduled_reset = feed.and_then(|f| f.scheduled.as_ref()?.as_ref()).map(|s| s.at);
         let used = baseline.get(&p.id).and_then(|b| b.used_card.as_ref());
         p.public_card = card.filter(|c| used != Some(&c.id)).map(|c| PublicCard { expires_at: c.expires_at });
     }

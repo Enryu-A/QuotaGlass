@@ -1,5 +1,5 @@
 import { HOUR, epochMs } from './core.mjs';
-import { freshQuota, quotaRisk, depleting } from './advice.mjs';
+import { freshQuota, planningRisk, depleting } from './advice.mjs';
 
 const DAY = 24 * HOUR;
 
@@ -36,9 +36,52 @@ export function parseAnnouncement(id, body, previous = null, now = Date.now()) {
   // Only a dated, official and recent promise of a real reset is worth planning around.
   const scheduled = next && official(link) && (next.reset_type ?? next.type) !== 'banked' && next.status !== 'possible'
     && when > now && when < now + 7 * DAY && said <= now && said > now - 7 * DAY
-    ? { at: when, url: link }
+    ? { at: when, url: link, checkedAt: now, scenarioEligible: id === "codex" && scenarioEligible(next), global: (next.reset_type ?? next.type) === "global" || ["global","all","everyone","all accounts","all users"].includes(String(next.scope??"").toLowerCase()) }
     : null;
   return { latest, card, scheduled };
+}
+
+// A source link is evidence of an announcement, not individual account eligibility.
+function scenarioEligible(next) {
+  const kind = next.reset_type ?? next.type;
+  if (kind !== 'regular' && kind !== 'global') return false;
+  if (!['scheduled', 'announced', 'confirmed'].includes(next.status)) return false;
+  const broad = x => x == null || (typeof x === 'string' && ['global','all','everyone','all accounts','all users'].includes(x.toLowerCase()));
+  return ['scope','plans','tiers','eligible_plans','eligiblePlans','membership'].every(k => broad(next[k])) &&
+    ['excluded_plans','excludedPlans'].every(k => next[k] == null || Array.isArray(next[k]) && !next[k].length) &&
+    !explicitRestriction(next);
+}
+
+// Only explicit plan restrictions count; a past sentence like "Plus reset got stuck" does not.
+function explicitRestriction(next) {
+  const plans = new Set(['plus','pro','free','team','business','enterprise','edu','go','starter','everyone','all']);
+  const texts=[next.text,next.tweet_text,next.tweetText,next.source?.text,next.source?.tweet_text,next.source?.tweetText];
+  return texts.some(text=>{
+    if(typeof text!=='string')return false;
+    const tokens=text.toLowerCase().match(/[a-z0-9]+/g)??[];
+    return tokens.some((t,i)=> (plans.has(t) && tokens[i+1]==='only') ||
+      (t==='only' && (plans.has(tokens[i+1]) || tokens[i+1]==='for' && plans.has(tokens[i+2]))) ||
+      (t==='not' && (tokens[i+1]==='for' && plans.has(tokens[i+2]) || tokens[i+1]==='all')) ||
+      (t==='exclusive' && tokens[i+1]==='to' && plans.has(tokens[i+2])));
+  });
+}
+
+// Only a display scenario using the current weekly balance; never fed into forecast or bankedPlan.
+export function announcementScenario(provider, schedule, previous, now) {
+  if (provider.id !== 'codex' || !schedule?.scenarioEligible || !(schedule.at > now) ||
+      !Number.isFinite(schedule.checkedAt) || schedule.checkedAt > now) return null;
+  const old = previous?.announcementScenario;
+  const same = old?.at === schedule.at && old?.url === schedule.url;
+  const weeks = provider.windows.filter(w => w.durationMinutes === 10080);
+  const w = weeks.length === 1 ? weeks[0] : null;
+  const before = previous?.windows?.find(x => x.id === w?.id);
+  const superseded = !!(same && old.superseded) || (previous?.scheduledReset === schedule.at && (!old || same) &&
+    provider.status === 'live' && before && w && w.observedAt > before.observedAt &&
+    (Math.abs(w.resetAt - before.resetAt) > 120000 || (w.remaining >= 95 && w.remaining - before.remaining >= 20)));
+  const fresh = provider.status === 'live' && w && Number.isFinite(w.observedAt) && w.observedAt <= now &&
+    w.resetAt > schedule.at && Number.isFinite(w.remaining) && w.remaining >= 0 && w.remaining <= 100;
+  return { at: schedule.at, url: schedule.url, global: schedule.global===true, superseded: !!superseded,
+    validUntil: fresh && !superseded ? Math.min(schedule.at, schedule.checkedAt + 15*60000, w.observedAt + 15*60000) : 0 };
 }
 
 const NEWS_PAUSE = 4 * 60_000;
@@ -145,11 +188,11 @@ export function detectEvents({ providers, announcements, baseline, events = [], 
       }
 
       if (live) {
-        const risks = p.windows.filter(x => old.windows[x.id] && quotaRisk(x,now)>lastRisk(x));
-        const highest=Math.max(0,...risks.map(x=>quotaRisk(x,now)));
-        const x=longest(risks.filter(x=>quotaRisk(x,now)===highest));
+        const risks = p.windows.filter(x => old.windows[x.id] && planningRisk(p,x,now)>lastRisk(x));
+        const highest=Math.max(0,...risks.map(x=>planningRisk(p,x,now)));
+        const x=longest(risks.filter(x=>planningRisk(p,x,now)===highest));
         if (x) add(highest===3?'empty':highest===2?'low':'depleting', {
-          durationMinutes:x.durationMinutes,left:x.remaining,resetAt:x.resetAt,
+          durationMinutes:x.durationMinutes,windowId:x.id,windowResetAt:x.resetAt,left:x.remaining,resetAt:x.resetAt,
           runsOutAt:depleting(x,now)?x.plan.eta:null
         });
       }
@@ -166,7 +209,7 @@ export function detectEvents({ providers, announcements, baseline, events = [], 
     if (live) {
       for (const x of p.windows) {
         if (freshQuota(x,now)) {
-          current.windows[x.id] = { remaining:x.remaining,resetAt:x.resetAt,budget:budgetOf(x),risk:Math.max(lastRisk(x),quotaRisk(x,now)) };
+          current.windows[x.id] = { remaining:x.remaining,resetAt:x.resetAt,budget:budgetOf(x),risk:Math.max(lastRisk(x),planningRisk(p,x,now)) };
         }
       }
       if (count !== null) current.cards = count;

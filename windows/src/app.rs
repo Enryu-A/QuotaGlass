@@ -769,8 +769,13 @@ impl App {
             let now=when::now();
             let quiet=crate::advice::quiet(when::local(now).hour,self.settings.mute_quota_reminders);
             let state=self.state.as_ref();
-            self.waiting.retain(|note| note.quota_event.as_ref().is_none_or(|e|
-                !quiet && state.is_some_and(|s| crate::advice::current_notice(e,&s.providers,now))));
+            self.waiting.retain_mut(|note| {
+                let Some(e)=note.quota_event.as_ref() else { return true };
+                if quiet { return false; }
+                let Some(current)=state.and_then(|s| crate::advice::current_notice(e,&s.providers,now)) else { return false };
+                note.text=event_line(&current,now);
+                true
+            });
         }
         if self.capsule.is_some() || self.waiting.is_empty() {
             return;

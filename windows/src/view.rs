@@ -154,8 +154,11 @@ impl Reading {
             }
         } else {
             let main = if groups.len() > 1 { None } else { live.last() };
-            if let Some((at, _)) = running_out.filter(|(_, w)| w.remaining > 0.0) {
+            if let Some((at, w)) = running_out.filter(|(_, w)| w.remaining > 0.0) {
                 lines.push(note("预计用完", countdown(at, now)));
+                if let Some(rate) = recent_rate(w, now) {
+                    lines.push(note("近况用速", format!("约 {rate:.2}%/h")));
+                }
             } else if running_out.is_none() && main.and_then(|w| w.plan.as_ref()).is_some_and(|p| p.state == "lasts-to-reset") {
                 lines.push(note("照现在的速度", "够用到重置"));
             }
@@ -171,6 +174,12 @@ impl Reading {
         }
         if let Some(at) = p.scheduled_reset.filter(|at| *at > now) {
             lines.push(note("公告预计重置", countdown(at, now)));
+            if scenario_valid(p, now) {
+                if let Some(w) = live.iter().find(|w| w.minutes() == 10080) {
+                    lines.push(note("公告前可用周额度", percent(w.remaining)));
+                    lines.push(note("公告计划，到账前不增加额度", ""));
+                }
+            }
         }
         if let Some(bank) = &p.bank_plan {
             let expiry = bank.expires_at.map_or("到期时间未知".into(), |t| if t > now { countdown(t, now) + "到期" } else { "已到期".into() });
@@ -200,7 +209,7 @@ impl Reading {
                 remaining: Some(w.remaining),
                 value: percent(w.remaining),
                 title,
-                caption: w.known_reset().map(|t| roughly(t, now)).unwrap_or_default(),
+                caption: planning_caption(p, w, now),
             };
             // Separate pools of the same length share a ring, which follows the tighter one.
             match hands.iter_mut().find(|h| h.id == hand.id) {
@@ -226,6 +235,32 @@ impl Reading {
         let dial = Dial { provider: p.id.clone(), hands, is_stale };
         Self { id: p.id.clone(), name, headline: headline.map(|w| w.remaining), dial, windows, notes: lines }
     }
+}
+
+fn scenario_valid(p: &Provider, now: f64) -> bool {
+    p.id == "codex" && p.announcement_scenario.as_ref().is_some_and(|s|
+        !s.superseded && s.at > now && s.valid_until > now)
+}
+pub fn planning_caption(p: &Provider, w: &Quota, now: f64) -> String {
+    let fallback = || w.known_reset().map(|t| roughly(t, now)).unwrap_or_default();
+    if p.status != "live" || w.minutes() != 10080 || w.observed_at > now ||
+       now-w.observed_at >= 15.0*MINUTE || w.known_reset().is_none() { return fallback(); }
+    let Some(budget) = w.budget().filter(|v| v.is_finite()) else { return fallback(); };
+    if scenario_valid(p, now) { return format!("公告前周额{}", percent(w.remaining)); }
+    let safe = format!("今日{}", percent(budget));
+    if let Some(eta) = w.runs_out_at().filter(|t| *t > now) {
+        if w.plan.as_ref().and_then(|p| p.confidence.as_deref()) == Some("medium") {
+            return format!("{safe} · {}耗尽", roughly(eta, now).replace("后", ""));
+        }
+    }
+    safe
+}
+fn recent_rate(q: &Quota, now: f64) -> Option<f64> {
+    if q.observed_at > now || now-q.observed_at >= 15.0*MINUTE || q.remaining <= 0.0 ||
+       q.plan.as_ref()?.confidence.as_deref() != Some("medium") { return None; }
+    let eta = q.plan.as_ref()?.eta.filter(|t| *t > now)?;
+    let r = q.remaining * 3_600_000.0 / (eta-q.observed_at);
+    r.is_finite().then_some(r)
 }
 
 /// A provider that was never connected takes no room, unless there is nothing else to show.
