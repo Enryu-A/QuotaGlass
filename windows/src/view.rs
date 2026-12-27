@@ -69,12 +69,43 @@ pub fn clock_dials(now: Local, providers: &[String]) -> Vec<Dial> {
     providers.iter().zip(hands).map(dial).collect()
 }
 
+/// A timing only, never an increase to the account allowance.
+#[derive(Clone, Debug, PartialEq)]
+pub struct NextReset { pub at: f64, pub estimated: bool, pub label: String }
+
+pub fn upcoming_reset(p: &Provider, now: f64) -> Option<NextReset> {
+    if !matches!(p.status.as_str(), "live" | "demo") || !now.is_finite() { return None; }
+    let valid: Vec<_> = p.windows.iter().filter(|w| w.known_reset().is_some() && w.reset_at.is_finite() &&
+        w.reset_at > now && (0.0..100.0).contains(&w.remaining) && w.observed_at.is_finite() &&
+        w.observed_at > 0.0 && w.observed_at <= now && now-w.observed_at < 15.*MINUTE).collect();
+    let weeks: Vec<_> = valid.iter().filter(|w| w.minutes()==10080).collect();
+    let global = p.announcement_scenario.as_ref().filter(|s| p.id=="codex" && s.global && s.at.is_finite() && s.valid_until.is_finite() &&
+        scenario_valid(p, now) && weeks.len()==1 && s.at < weeks[0].reset_at).map(|s|s.at);
+    let (at, estimated) = valid.iter().map(|w| if w.minutes()==10080 {global.map_or((w.reset_at,false),|t|(t,true))}else{(w.reset_at,false)})
+        .min_by(|a,b|a.0.total_cmp(&b.0).then(a.1.cmp(&b.1)))?;
+    Some(NextReset { at, estimated, label:format!("{} {}{}",nickname(&p.id), if estimated{"预计"}else{""}, reset_clock(at,now)) })
+}
+
+/// No extra height when every visible provider has no usable reset time, or the desktop is rings-only.
+pub fn agenda_height(readings: &[Reading], rings_only: bool) -> f64 {
+    crate::layout::HEIGHT + if !rings_only && readings.len()>1 && readings.iter().any(|r|r.next_reset.is_some()) {16.0}else{0.0}
+}
+
+pub fn reset_schedule<'a>(readings: impl Iterator<Item=&'a Reading>) -> Vec<String> {
+    let visible: Vec<_> = readings.collect();
+    if visible.len()<2 {return Vec::new();}
+    let mut entries: Vec<_> = visible.iter().filter_map(|r|r.next_reset.as_ref().map(|n|(&r.id,n))).collect();
+    entries.sort_by(|(a_id,a),(b_id,b)|a.at.total_cmp(&b.at).then(a_id.cmp(b_id)));
+    entries.into_iter().take(2).map(|(_,n)|n.label.clone()).collect()
+}
+
 /// What one provider's rings show, and the lines under them once opened.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Reading {
     pub id: String,
     pub name: &'static str,
     pub headline: Option<f64>,
+    pub next_reset: Option<NextReset>,
     pub dial: Dial,
     /// The windows on the left of the detail, everything else on the right.
     pub windows: Vec<Line>,
@@ -242,7 +273,7 @@ impl Reading {
             });
         }
         let dial = Dial { provider: p.id.clone(), hands, is_stale };
-        Self { id: p.id.clone(), name, headline: headline.map(|w| w.remaining), dial, windows, notes: lines }
+        Self { id: p.id.clone(), name, headline: headline.map(|w| w.remaining), next_reset: upcoming_reset(p,now), dial, windows, notes: lines }
     }
 }
 
@@ -385,7 +416,10 @@ pub fn summary(readings: &[Reading]) -> String {
                 format!("，{}，日末保留{}{}",h.caption,percent(h.target_reserve.unwrap()),if h.plan_pressure{"，已超计划"}else{""})).unwrap_or_default();
             format!("{} {}{}",r.name,value,pace)
         }).collect();
-    parts.join("\n")
+    let mut summary = parts.join("\n");
+    let schedule=reset_schedule(readings.iter());
+    if !schedule.is_empty(){summary.push_str("\n下次重置 ");summary.push_str(&schedule.join(" · "));}
+    summary
 }
 
 /// A line in the provider's own detail, which already says its name.
@@ -512,5 +546,49 @@ mod tests {
                 }
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod reset_schedule_tests {
+    use super::*;
+    use crate::{plan::Quota, resets::AnnouncementScenario, sources::provider, when::HOUR};
+    #[test]
+    fn next_reset_is_sorted_fresh_and_never_counts_banked() {
+        let now=1_798_122_000_000.;
+        let w=|id:&str,h:f64,m:i64|Quota::new(id.into(),"window",Some(50.),Some(now+h*HOUR),Some(m),now).unwrap();
+        let mut codex=provider("codex","live",vec![w("w",48.,10080)]);
+        codex.announcement_scenario=Some(AnnouncementScenario {at:now+8.*HOUR,url:"https://example.invalid".into(),global:true,superseded:false,valid_until:now+12.*MINUTE});
+        let claude=provider("claude","live",vec![w("w",48.,10080),w("h",10.5,300)]);
+        let anti=provider("antigravity","live",vec![w("h",18.,300)]);
+        let readings=[Reading::new(&anti,None,now),Reading::new(&claude,None,now),Reading::new(&codex,None,now)];
+        let ordered=reset_schedule(readings.iter());
+        assert_eq!(ordered.len(),2);assert!(ordered[0].starts_with("Codex 预计"));assert!(ordered[1].starts_with("Claude "));
+        assert!(reset_schedule(readings[..1].iter()).is_empty());
+        assert_eq!(agenda_height(&readings,false),180.);
+        assert_eq!(agenda_height(&readings,true),164.);
+        assert_eq!(agenda_height(&readings[..1],false),164.);
+        let mut no_entries=readings.clone();for r in &mut no_entries{r.next_reset=None;}
+        assert_eq!(agenda_height(&no_entries,false),164.);
+        let next=upcoming_reset(&codex,now).unwrap();assert_eq!(next.at,now+8.*HOUR);assert!(next.estimated);
+        assert_eq!(codex.windows[0].remaining,50.);assert_eq!(codex.windows[0].reset_at,now+48.*HOUR);
+        codex.windows.push(w("h",1.,300));assert!(!upcoming_reset(&codex,now).unwrap().estimated);codex.windows.pop();
+        { let mut p=codex.clone();
+            p.announcement_scenario.as_mut().unwrap().global=false;
+            assert_eq!(upcoming_reset(&p,now).unwrap().at,now+48.*HOUR);
+        }
+        codex.announcement_scenario.as_mut().unwrap().superseded=true;
+        assert_eq!(upcoming_reset(&codex,now).unwrap().at,now+48.*HOUR);
+        codex.announcement_scenario.as_mut().unwrap().superseded=false;
+        assert_eq!(upcoming_reset(&codex,now+12.*MINUTE).unwrap().at,now+48.*HOUR);
+        let mut bad=codex.clone();bad.status="stale".into();assert!(upcoming_reset(&bad,now).is_none());
+        let mut bad=codex.clone();bad.windows[0].observed_at=now-15.*MINUTE;assert!(upcoming_reset(&bad,now).is_none());
+        let mut bad=codex.clone();bad.windows[0].observed_at=now+1.;assert!(upcoming_reset(&bad,now).is_none());
+        let mut bad=codex.clone();bad.windows[0].reset_unknown=true;assert!(upcoming_reset(&bad,now).is_none());
+        let mut bad=codex.clone();bad.windows[0].reset_at=now;assert!(upcoming_reset(&bad,now).is_none());
+        let mut full=w("full",1.,300);full.remaining=100.;full.used=0.;
+        let restored=provider("codex","live",vec![full.clone(),w("w",48.,10080)]);
+        assert_eq!(upcoming_reset(&restored,now).unwrap().at,now+48.*HOUR);
+        assert!(upcoming_reset(&provider("codex","live",vec![full]),now).is_none());
     }
 }

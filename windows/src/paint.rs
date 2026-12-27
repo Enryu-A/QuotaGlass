@@ -1184,6 +1184,7 @@ enum Part {
     Face { provider: String, palette: [[f64; 3]; 2], dark_on_light: bool, rings: Vec<Look>, festival: Festival, age: f64, place: Place, zoom: f64, number: String, low: bool, fit: f64, alpha: f64, empty: bool },
     Rows { palette: [[f64; 3]; 2], lines: Vec<[String; 3]>, columns: Columns, corner: (f64, f64), low: Vec<bool>, alpha: f64, focus: bool, paler: f64 },
     Dots { chosen: Layout, count: usize, x: f64, y: f64, alpha: f64 },
+    ResetSchedule { label: String, items: Vec<String>, left: f64, across: f64, center: f64, total: f64, widths: Vec<f64>, alpha: f64 },
     Detail { reading: Reading, updated: String, spin: f64, over: [f64; 2], open: f64, alpha: f64, bottom: f64 },
     Failure(String),
     Handle(f64),
@@ -1450,6 +1451,29 @@ impl Scene<'_> {
         let count = if is_alone { 2 } else { 3 };
         // The handle of the lower edge takes their place.
         let shown = self.dots * (1.0 - if self.grows_up { 0.0 } else { self.handle.min(1.0) });
+        // The ordinary card gets a thin independent footer. Layout dots still take over on hover.
+        let schedule_alpha = (1.0 - 2.0*self.dots.max(self.handle)).clamp(0.0,1.0);
+        if !self.rings_only && !self.is_clock && self.held.is_none() && schedule_alpha > 0.004 && self.stage>=crate::layout::HEIGHT+14.0 {
+            let mut items = crate::view::reset_schedule(self.readings.iter().filter(|r|self.dials.iter().any(|d|d.provider==r.id)));
+            if !items.is_empty() {
+                let mut label = "下次重置".to_owned();
+                let measure = |ink: &mut Ink, text: &str,size:f64| (ink.text(text,Font::Text,size).ink.width as f64/scale).ceil();
+                let mut widths = vec![measure(ink,&label,10.5)];
+                widths.extend(items.iter().map(|item|measure(ink,item,11.5)));
+                let total_width = |widths: &[f64]| widths.iter().sum::<f64>() + 16.0*(widths.len()-1) as f64;
+                let available=self.across-36.0;
+                if total_width(&widths)>available {
+                    label="下一次".into();widths[0]=measure(ink,&label,10.5);
+                }
+                if total_width(&widths)>available {items.truncate(1);widths.truncate(2);}
+                let total=total_width(&widths);
+                if total<=available {
+                    let center=self.stage-14.0;
+                    parts.push((area(self.left+12.0,center-13.0,self.left+self.across-12.0,center+10.0),
+                        Part::ResetSchedule {label,items,left:self.left,across:self.across,center,total,widths,alpha:schedule_alpha}));
+                }
+            }
+        }
         if !self.rings_only && shown > 0.004 {
             parts.push((area(x - 24.0, y - 4.0, x + 24.0, y + 4.0), Part::Dots { chosen: self.layout, count, x, y, alpha: shown }));
         }
@@ -1663,6 +1687,22 @@ impl Scene<'_> {
                 if *focus {
                     let (y, x) = (top + ROW * lines.len() as f64 + 2.0, left + columns.width() / 2.0);
                     piece.stroke(at(x - 9.0, y), at(x + 9.0, y), 2.0 * scale, chrome, 0.9);
+                }
+            }
+            Part::ResetSchedule {label,items,left,across,center,total,widths,alpha} => {
+                piece.stroke(at(left+18.0,center-12.0),at(left+across-18.0,center-12.0),0.5*scale,chrome,0.16*alpha);
+                let x=left+(across-total)/2.0;
+                pen.text(label,Font::Text,10.5,MARGIN+x,MARGIN+center,0.0,0.88*alpha,f64::MAX);
+                pen.dye([0.66,0.77,0.94]);
+                let mut start=x+widths[0]+16.0;
+                for (i,item) in items.iter().enumerate() {
+                    if i>0 {
+                        let sep=start-8.0;
+                        piece.stroke(at(sep,center-3.0),at(sep,center+3.0),0.7*scale,chrome,0.35*alpha);
+                    }
+                    pen.text(item,Font::Text,11.5,MARGIN+start,MARGIN+center,0.0,0.94*alpha,f64::MAX);
+                    pen.dye(chrome);
+                    start+=widths[i+1]+16.0;
                 }
             }
             Part::Dots { chosen, count, x, y, alpha: shown } => {
@@ -2286,6 +2326,43 @@ mod tests {
         assert_eq!(set("61%", Font::Number), [piece("61", 1.0, 0.04), piece("%", 0.52, 0.0)]);
         assert_eq!(set("Claude 5 h", Font::Strong), [piece("Claude 5 h", 1.0, 0.0)]);
         assert_eq!(set("", Font::Text), []);
+    }
+
+    // Layout regression with a deterministic, conservative test font: actual GDI rendering remains the native gallery's job.
+    #[test]
+    fn agenda_fits_every_layout_and_leaves_pure_rings_unchanged() {
+        struct TestFont;
+        impl Type for TestFont {
+            fn draw(&mut self,line:&[Run],pixels:f64)->Mask {
+                let width=line.iter().map(|r|r.text.chars().map(|c|if c.is_ascii(){0.65}else{1.0}).sum::<f64>()*pixels*r.size).sum::<f64>().ceil().max(1.) as usize;
+                let height=pixels.ceil().max(1.) as usize;
+                Mask {width,height,base:height/2,data:vec![0;width*height]}
+            }
+        }
+        let now=1_798_122_000_000.;
+        let state=crate::refresh::demo(now);
+        for count in [2,3] {
+            let source=crate::view::readings(Some(&state),now);
+            let readings=&source[..count];
+            let dials:Vec<_>=readings.iter().map(|r|r.dial.clone()).collect();
+            for (layout,_) in LAYOUTS {
+                for scale in [0.75,1.0,1.5] {
+                    let mut ink=Ink::new(TestFont,scale);
+                    let poses:Vec<_>=dials.iter().enumerate().map(|(i,d)|Pose::resting(d,crate::layout::place(layout,i,count,d.hands.len(),rows_width(&dials,i,&mut ink),Default::default()))).collect();
+                    let stage=crate::view::agenda_height(readings,false);
+                    let across=layout.width(count);
+                    let palette=HashMap::new();
+                    let mut scene=Scene{rings_only:false,ring_colors:&palette,readings,dials:&dials,poses:&poses,size:(across,stage),stage,layout,left:0.,across,open_width:layout.open_width(count),is_loose:false,held:None,handle:0.,corner:0.,grows_up:false,from_right:false,detail:None,clarity:1.,is_open:false,focus:Some(0),updated:"",failure:None,is_clock:false,festival:None,age:0.,lit:None,before:None,dots:0.,over:[0.;2],spin:0.};
+                    let parts=scene.parts(&mut ink);
+                    assert!(parts.iter().any(|(_,p)|matches!(p,Part::ResetSchedule{total,items,center,..} if *total<=across-36. && items.len()==2 && *center>crate::layout::HEIGHT)));
+                    scene.dots=1.;
+                    assert!(!scene.parts(&mut ink).iter().any(|(_,p)|matches!(p,Part::ResetSchedule{..})));
+                    scene.dots=0.;scene.rings_only=true;scene.stage=crate::view::agenda_height(readings,true);scene.size.1=scene.stage;
+                    assert_eq!(scene.stage,crate::layout::HEIGHT);
+                    assert!(!scene.parts(&mut ink).iter().any(|(_,p)|matches!(p,Part::ResetSchedule{..})));
+                }
+            }
+        }
     }
 
     #[test]

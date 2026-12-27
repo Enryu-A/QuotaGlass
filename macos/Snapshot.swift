@@ -351,6 +351,47 @@ struct Ring {
 }
 
 /// What one provider's dial shows, and the lines under them once opened.
+/// A scheduled account refresh, not a balance change. Banked credits never enter this list.
+struct NextReset: Equatable {
+    let at: Double
+    let estimated: Bool
+    let label: String
+}
+
+func upcomingReset(_ provider: Provider, now: Double, calendar: Calendar = .current) -> NextReset? {
+    guard ["live", "demo"].contains(provider.status), now.isFinite else { return nil }
+    let valid = provider.windows.filter { w in
+        w.resetUnknown != true && w.resetAt.isFinite && w.resetAt > now &&
+        (0..<100).contains(w.remaining) && w.observedAt.map { $0.isFinite && $0 > 0 && $0 <= now && now-$0 < 15*60000 } == true
+    }
+    let weeks = valid.filter { $0.durationMinutes == 10080 }
+    let global = provider.announcementScenario.flatMap { scenario in
+        provider.id == "codex" && scenario.global == true && scenario.at.isFinite && scenario.validUntil.isFinite && scenario.valid(now: now) && weeks.count == 1 && scenario.at < weeks[0].resetAt ? scenario.at : nil
+    }
+    let dates = valid.map { w -> (Double, Bool) in
+        if w.durationMinutes == 10080, let global { return (global, true) }
+        return (w.resetAt, false)
+    }
+    // A known natural reset wins the tie; no announcement changes the actual balance.
+    guard let first = dates.min(by: { $0.0 == $1.0 ? !$0.1 && $1.1 : $0.0 < $1.0 }) else { return nil }
+    let name = ["codex":"Codex", "claude":"Claude", "antigravity":"Anti", "gemini":"Gemini"][provider.id] ?? provider.name
+    let clock = resetClock(first.0, now: now, calendar: calendar)
+    return NextReset(at:first.0, estimated:first.1, label:name + (first.1 ? " 预计" : " ") + clock)
+}
+
+func resetSchedule(_ readings: [Reading]) -> [String] {
+    guard readings.count > 1 else { return [] }
+    let entries: [(id: String, reset: NextReset)] = readings.compactMap { reading in
+        guard let reset = reading.nextReset else { return nil }
+        return (reading.id, reset)
+    }
+    let sorted = entries.sorted { a, b in
+        if a.reset.at == b.reset.at { return a.id < b.id }
+        return a.reset.at < b.reset.at
+    }
+    return sorted.prefix(2).map { $0.reset.label }
+}
+
 struct Reading: Identifiable {
     enum Line {
         case window(Quota)
@@ -361,6 +402,7 @@ struct Reading: Identifiable {
     let id: String
     let name: String
     let headline: Quota?
+    let nextReset: NextReset?
     let isStale: Bool
     /// Has been read at least once. Others stay out of the way.
     let isConnected: Bool
@@ -376,6 +418,7 @@ struct Reading: Identifiable {
         name = provider.id == "claude" ? "Claude" : provider.name
         isStale = provider.status == "stale"
         isConnected = !provider.windows.isEmpty
+        nextReset = upcomingReset(provider, now: now)
 
         let live = provider.windows.filter { $0.resetAt > now }
             .sorted { ($0.durationMinutes ?? 0) < ($1.durationMinutes ?? 0) }

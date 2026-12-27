@@ -10,7 +10,18 @@ left=120 top=130
 height=$(osascript -l JavaScript -e 'ObjC.import("AppKit"); $.NSScreen.screens.objectAtIndex(0).frame.size.height')
 place() { defaults write com.quotaglass.desktop cardX -float $left; defaults write com.quotaglass.desktop cardY -float $top; }
 wallpaper() { osascript -l JavaScript -e "ObjC.import('AppKit'); \$.NSWorkspace.sharedWorkspace.setDesktopImageURLForScreenOptionsError(\$.NSURL.fileURLWithPath('$1'), \$.NSScreen.mainScreen, \$(), null)" >/dev/null; sleep 2; }
-start() { place; "$app" --state "$out/states/$1.json" "${@:2}" & pid=$!; sleep 2.5; }
+start() {
+  place
+  # Only the ordinary scenario exercises the layout controls. Measure the exact
+  # same app-rendered card instead of assuming the pre-agenda 164 point height.
+  footer=0
+  if [ "$1" = 平时 ]; then
+    "$app" --state "$out/states/$1.json" "${@:2}" --render "$out/agenda-size.png"
+    pixels=$(sips -g pixelHeight "$out/agenda-size.png" | awk '/pixelHeight:/{print $2}')
+    if [ -n "$pixels" ]; then footer=$((pixels/2 - 164)); fi
+  fi
+  "$app" --state "$out/states/$1.json" "${@:2}" & pid=$!; sleep 2.5
+}
 stop() { kill $pid; wait $pid 2>/dev/null; }
 shot() { screencapture -x -R"$((left - 80)),$((top - 80)),${2:-720},${3:-520}" "$out/$1.png"; }
 mouse() { "$out/mouse" "$@"; }
@@ -29,13 +40,13 @@ if [ "$2" = touch ]; then
 start 平时; sleep 5; shot rings
 at click 262 80; sleep 1; shot detail
 at click 262 80; sleep 1; shot closed
-at click 262 157; sleep 1; shot gauges
-at click 278 157; sleep 1; shot spotlight
-at click 246 157; sleep 1
+at click 262 $((157 + footer)); sleep 1; shot gauges
+at click 278 $((157 + footer)); sleep 1; shot spotlight
+at click 246 $((157 + footer)); sleep 1
 at hold 431 80 290 95; shot dragging; at drag 290 95 25 85; sleep 1; shot dragged
-at click 246 157; sleep 1
-at drag 330 161 330 120; sleep 1; shot pulled
-at drag 516 156 640 200; sleep 1; shot enlarged
+at click 246 $((157 + footer)); sleep 1
+at drag 330 $((161 + footer)) 330 $((120 + footer)); sleep 1; shot pulled
+at drag 516 $((156 + footer)) 640 $((200 + footer)); sleep 1; shot enlarged
 at drag 215 12 260 60; sleep 1; shot moved
 ps -o rss=,%cpu= -p $pid > "$out/usage.txt"; footprint $pid 2>/dev/null | head -5 >> "$out/usage.txt"
 stop
@@ -55,7 +66,7 @@ carry() { mouse hold $((left + 176)) $((top + 10)) $(($2 + 176)) $(($3 + 10)); s
 left=700 top=480; start 平时 --date 2027-03-02
 carry beside 420 74; carry far 720 460; carry below 45 430; carry far 700 470; carry line 700 57; carry far 700 440; carry edge 760 20
 mouse move 20 900; carry beside 400 60
-at click 262 157; sleep 1; screen n-gauges; at click 278 157; sleep 1; screen n-spotlight; at click 84 80; sleep 1; screen n-open; at click 84 80; sleep 1; at click 246 157; sleep 1
+at click 262 $((157 + footer)); sleep 1; screen n-gauges; at click 278 $((157 + footer)); sleep 1; screen n-spotlight; at click 84 80; sleep 1; screen n-open; at click 84 80; sleep 1; at click 246 $((157 + footer)); sleep 1
 carry far 700 440
 screencapture -x -V 7 -R0,0,1300,700 "$out/n-film.mov" & camera=$!; sleep 1.5; at drag 176 10 -140 -330; sleep 1; left=376 top=46; at drag 176 10 380 420; wait $camera; stop
 # A card a little off comes into line when the app starts.
@@ -71,7 +82,7 @@ NSGradient(colors: rows.map { NSColor(srgbRed: Double($0 >> 16) / 255, green: Do
 try! bitmap.representation(using: .png, properties: [:])!.write(to: URL(fileURLWithPath: CommandLine.arguments[1]))
 SWIFT
 swiftc "$out/sky.swift" -o "$out/sky" && "$out/sky" "$out/sky.png"; wallpaper "$PWD/$out/sky.png"
-sky() { name=$1; shift; start 平时 --date 2027-03-02 "$@"; at click 262 157; sleep 1; at move 262 600; sleep 1; shot "y-$name" 684 374; at click 431 80; sleep 1; shot "y-$name-open" 684 480; at click 431 80; sleep 1; at click 246 157; sleep 1; stop; }
+sky() { name=$1; shift; start 平时 --date 2027-03-02 "$@"; at click 262 $((157 + footer)); sleep 1; at move 262 600; sleep 1; shot "y-$name" 684 374; at click 431 80; sleep 1; shot "y-$name-open" 684 480; at click 431 80; sleep 1; at click 246 $((157 + footer)); sleep 1; stop; }
 sky now; sky shaded -glassStyle shaded
 for color in blue orange; do sky $color -backdrop $color; done
 elif [ "$2" = places ]; then
@@ -81,10 +92,10 @@ mouse screen 1 0; height=1080 left=440 top=300
 big() { at glide $(($2 * 3 / 2)) $(($3 * 3 / 2)); at "$1" $(($2 * 3 / 2)) $(($3 * 3 / 2)); }
 film() { screencapture -x -V "$2" -R"$((left - 90)),$((top - 90)),966,700" "$out/$1.mov" & sleep 1.5; }
 start 平时 --zoom 1.5 --date 2027-03-02; shot "r-rings" 946 482; big click 262 80; sleep 1; shot "r-detail" 946 624
-big click 262 80; sleep 1; big click 262 157; sleep 1; shot "r-gauges" 946 428; big click 278 157; sleep 1; shot "r-spotlight" 946 518; big click 246 157; sleep 1
+big click 262 80; sleep 1; big click 262 $((157 + footer)); sleep 1; shot "r-gauges" 946 428; big click 278 $((157 + footer)); sleep 1; shot "r-spotlight" 946 518; big click 246 $((157 + footer)); sleep 1
 mouse move 20 900; film "r-tour" 18; camera=$!
 big click 262 80; sleep 1.8; big click 431 80; sleep 1.6; big click 431 80; sleep 1.2
-big click 262 157; sleep 1.4; big click 278 157; sleep 1.6; big click 246 157; sleep 1; big shake 176 10
+big click 262 $((157 + footer)); sleep 1.4; big click 278 $((157 + footer)); sleep 1.6; big click 246 $((157 + footer)); sleep 1; big shake 176 10
 wait $camera; stop
 start 平时 --zoom 1.5 --date 2027-03-02 -backdrop deep; shot "r-deep-rings" 946 482; big click 262 80; sleep 1; shot "r-deep-detail" 946 624; at glide 704 348; sleep 1; shot "r-deep-button" 946 624; stop
 for day in 2026-12-25 2027-02-06 2027-10-31 2027-02-14; do start 平时 --zoom 1.5 --date $day; mouse move 20 900; sleep 0.5; shot "r-$day" 946 482; stop; done

@@ -315,6 +315,9 @@ pub struct Content<'a> {
 }
 
 impl Content<'_> {
+    /// A pinned rings-only card stays at its original dimensions; a tray popup has normal text.
+    fn stage_height(&self, pinned: bool) -> f64 { crate::view::agenda_height(self.readings, pinned && self.rings_only) }
+
     fn failure_height(&self) -> f64 {
         if self.failure.is_some() { FAILURE } else { 0.0 }
     }
@@ -346,7 +349,7 @@ impl Content<'_> {
 
     /// How high the glass gets with the longest detail open.
     fn deepest(&self, width: f64) -> f64 {
-        HEIGHT + FAILURE + self.readings.iter().map(|r| detail_height(r, width)).fold(0.0, f64::max)
+        HEIGHT + 16.0 + FAILURE + self.readings.iter().map(|r| detail_height(r, width)).fold(0.0, f64::max)
     }
 
     /// The most room any layout may take.
@@ -378,7 +381,7 @@ impl Panel {
         unsafe { SetTimer(window, MINUTES, 30_000, None) };
         let mut panel = Self {
             window, pinned, anchor, scale: screen.scale * content.zoom_on(screen, zoom), dpi: screen.scale, detail: None, is_open: false,
-            stage: Spring::new(HEIGHT, SPEED), extra: Spring::new(content.failure_height(), 16.0),
+            stage: Spring::new(content.stage_height(pinned), SPEED), extra: Spring::new(content.failure_height(), 16.0),
             width: Spring::new(content.width(), SPEED), across: Spring::new(content.width(), SPEED), movers: HashMap::new(), grab: None, pull: None, carry: None, slide: None, mark: None, stretch: None,
             is_loose: false, on_edge: false, on_corner: false, is_near: false, left_of_dials: 0.0, hovered: None, over: None, lit: None, before: None, spin: 0.0, focus: None, springs: HashMap::new(), glow: Glow::default(), cheers: VecDeque::new(),
             low: HashSet::new(), warned: now, has_news: false, is_moving: true, last_step: now, shown_at: now,
@@ -716,7 +719,7 @@ impl Panel {
             RECT { left, top, right: left + width, bottom: top + height }
         };
         let is_free = unsafe { GetAsyncKeyState(VK_CONTROL as i32) } < 0;
-        let card = around((whole(content.width(), scale), whole(HEIGHT, scale)));
+        let card = around((whole(content.width(), scale), whole(content.stage_height(self.pinned), scale)));
         Landing::new(card, around((self.width.value, self.stage.value + self.extra.value)), screen, is_free)
     }
 
@@ -810,7 +813,7 @@ impl Panel {
         let layout = content.layout();
         let pull = self.pull.as_ref().and_then(|p| p.to);
         // The card keeps its height. Only beyond its ends the edge gives a little.
-        self.stage.target = HEIGHT + pull.map_or(0.0, |t| PULL * (t - t.clamp(0.0, 1.0)));
+        self.stage.target = content.stage_height(self.pinned) + pull.map_or(0.0, |t| PULL * (t - t.clamp(0.0, 1.0)));
         self.width.target = self.breadth(content);
         self.across.target = content.width();
         if still || pull.is_some() {

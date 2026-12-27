@@ -304,7 +304,7 @@ final class PanelView: NSView {
         let full = readings.allSatisfy { ($0.headline?.remaining ?? 0) >= 99.5 }
         let today = Festival.on(model.pretendDate ?? Date(), allFull: full)
         if tick, expanded == nil, !isClock, today?.name == festival?.name,
-           previous.elementsEqual(readings, by: { $0.dial == $1.dial }) { return }
+           previous.elementsEqual(readings, by: { $0.dial == $1.dial && $0.nextReset == $1.nextReset }) { return }
         // The card is there all day, so a festival that begins gets its entrance too.
         if window != nil, let today, today.name != festival?.name { opened = CACurrentMediaTime() }
         festival = today
@@ -409,15 +409,17 @@ final class PanelView: NSView {
     private var arrangement: Arrangement { model.look.arrangement(for: readings.count) }
     private var failureHeight: Double { model.failure == nil ? 0 : Metrics.failure }
     private var openWidth: Double { arrangement.openWidth(readings.count) }
-    private var stage: Double { springs["stage"]?.value ?? Arrangement.height }
+    private var hasFooter: Bool { readings.count > 1 && readings.contains { $0.nextReset != nil } }
+    private var panelStage: Double { Arrangement.height + (hasFooter ? 16 : 0) }
+    private var stage: Double { springs["stage"]?.value ?? panelStage }
     /// What the card takes up on the desktop while no detail is open.
-    var closedSize: NSSize { NSSize(width: arrangement.width(readings.count) * zoom, height: Arrangement.height * zoom) }
+    var closedSize: NSSize { NSSize(width: arrangement.width(readings.count) * zoom, height: panelStage * zoom) }
 
     private var sizeGoals: [(String, Double)] {
         // A small card opens as wide as its detail needs.
         let across = arrangement.width(readings.count), width = expanded == nil ? across : openWidth
         let detail = readings.first { $0.id == expanded }.map { Metrics.detail($0, width: openWidth) } ?? 0
-        return [("stage", Arrangement.height), ("across", across), ("fold", detail), ("width", width), ("failure", failureHeight)]
+        return [("stage", panelStage), ("across", across), ("fold", detail), ("width", width), ("failure", failureHeight)]
     }
 
     private func takeSize() {
@@ -430,7 +432,7 @@ final class PanelView: NSView {
         // The edge gives a little beyond its end.
         let needed = NSSize(
             width: Arrangement.fullWidth,
-            height: Arrangement.height + (readings.map { Metrics.detail($0, width: 0) }.max() ?? 0) + Metrics.failure + 10
+            height: Arrangement.height + 16 + (readings.map { Metrics.detail($0, width: 0) }.max() ?? 0) + Metrics.failure + 10
         )
         guard needed != room else { return }
         room = needed
@@ -499,7 +501,7 @@ final class PanelView: NSView {
         var moving = false, resized = false
         for (key, goal) in sizeGoals {
             if key == "stage", let share = pull?.share {
-                let height = Arrangement.height + pullLength * (share - min(1, max(0, share)))
+                let height = panelStage + pullLength * (share - min(1, max(0, share)))
                 resized = resized || springs[key]?.value != height
                 springs[key] = Spring(height, speed: 13)
             } else if ease(key, from: goal, to: goal, speed: 13, seconds) {
@@ -621,7 +623,7 @@ final class PanelView: NSView {
         }
         if ease("dots", from: 0, to: isInside || isPulling ? 1 : 0, speed: 14, seconds) {
             moving = true
-            setNeedsDisplay(NSRect(x: dot(0).x - 6, y: dot(0).y - 6, width: Double(choices.count - 1) * 16 + 12, height: 12))
+            setNeedsDisplay(NSRect(x: 0, y: stage - 28, width: size.width, height: 28))
         }
         for (key, button) in [("refresh", refreshButton), ("more", moreButton)] {
             let isOver = expanded != nil && isInside && hoveredButton == key
@@ -634,6 +636,7 @@ final class PanelView: NSView {
         if ease("edge", from: 0, to: pull != nil ? 1 : isAtEdge ? 0.7 : 0, speed: 16, seconds) {
             moving = true
             setNeedsDisplay(NSRect(x: 0, y: size.height - 14, width: size.width, height: 14))
+            if hasFooter { setNeedsDisplay(NSRect(x: 0, y: stage-28, width: size.width, height: 28)) }
         }
         if ease("corner", from: 0, to: stretch != nil ? 1 : isAtCorner ? 0.8 : isInside && !isPulling ? 0.35 : 0, speed: 16, seconds) {
             moving = true
@@ -830,6 +833,7 @@ final class PanelView: NSView {
         let held = hold?.isDragging == true ? hold?.id : nil
         let dials = self.dials.filter { $0.provider != held } + self.dials.filter { $0.provider == held }
         for dial in dials { draw(dial, in: area, time: time) }
+        if area.intersects(NSRect(x: 0, y: stage-28, width: size.width, height: 28)) { drawResetSchedule() }
         drawDots()
 
         let detail = readings.first { $0.id == shown }
@@ -942,6 +946,50 @@ final class PanelView: NSView {
 
     private func isDot(_ index: Int, at point: NSPoint) -> Bool {
         abs(point.x - dot(index).x) <= 8 && abs(point.y - dot(index).y) < 9
+    }
+
+    /// A compact agenda: separate visual weight for the label and the two readings.
+    private func drawResetSchedule() {
+        guard !isClock, hold == nil, hasFooter, stage >= Arrangement.height+14 else { return }
+        let opacity = max(0, 1 - max(springs["dots"]?.value ?? 0, springs["edge"]?.value ?? 0) * 2)
+        guard opacity > 0.01 else { return }
+        let entries = resetSchedule(readings)
+        guard !entries.isEmpty else { return }
+        let center = stage - 14
+        let divider = center - 12
+        let row = NSRect(x: 18, y: center-7, width: size.width-36, height: 14)
+        var label = "下次重置"
+        let labelSize = 10.5, itemSize = 11.5, gap = 16.0
+        func width(_ value: String, _ size: Double) -> Double {
+            Lettering.line(value, size: size, weight: .medium, color: .paper).size().width.rounded(.up)
+        }
+        var items = entries
+        var labelWidth = width(label,labelSize)
+        func contentWidth() -> Double {
+            labelWidth + gap + items.reduce(0) { $0 + width($1,itemSize) } + (items.count > 1 ? gap : 0)
+        }
+        if contentWidth()>row.width { label = "下一次"; labelWidth = width(label,labelSize) }
+        if contentWidth()>row.width { items=Array(items.prefix(1)) }
+        guard contentWidth()<=row.width else { return }
+        let x = (size.width-contentWidth())/2
+        let rule = NSBezierPath(); rule.move(to:NSPoint(x:18,y:divider)); rule.line(to:NSPoint(x:size.width-18,y:divider))
+        rule.lineWidth=0.5
+        NSColor.paper.withAlphaComponent(0.16*opacity).setStroke(); rule.stroke()
+        text(label,in:NSRect(x:x,y:row.minY,width:labelWidth+1,height:row.height),size:labelSize,
+             color:NSColor(srgbRed:0.66,green:0.77,blue:0.94,alpha:1),opacity:0.88*opacity)
+        var left=x+labelWidth+gap
+        for (i,item) in items.enumerated() {
+            if i>0 {
+                let center=left-gap/2
+                let separator=NSBezierPath()
+                separator.move(to:NSPoint(x:center,y:row.midY-3)); separator.line(to:NSPoint(x:center,y:row.midY+3))
+                separator.lineWidth=0.7
+                NSColor.paper.withAlphaComponent(0.35*opacity).setStroke(); separator.stroke()
+            }
+            let w=width(item,itemSize)
+            text(item,in:NSRect(x:left,y:row.minY,width:w+1,height:row.height),size:itemSize,opacity:0.94*opacity)
+            left += w+gap
+        }
     }
 
     private func drawDots() {
@@ -1293,7 +1341,7 @@ final class PanelView: NSView {
                 if $0.remaining == nil { return $0.caption }
                 let plan=$0.targetReserve.map { "，计划线建议日末保留 \(percent($0))" } ?? ""
                 return "\($0.title)剩余 \($0.value)，\($0.caption)" + plan + ($0.planPressure ? "，已超计划" : "")
-            }.joined(separator: "；"), "展开或收起明细", dialArea(reading.id)) { [weak self] in self?.toggle(reading.id) }
+            }.joined(separator: "；") + (reading.nextReset.map { "；下次重置 " + $0.label } ?? ""), "展开或收起明细", dialArea(reading.id)) { [weak self] in self?.toggle(reading.id) }
         }
         let dots = choices.enumerated().map { index, choice in
             let center = dot(index)
