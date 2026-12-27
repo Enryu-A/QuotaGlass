@@ -5,9 +5,9 @@
 <p align="center">Codex · Claude Code · Antigravity · Gemini (Windows)</p>
 
 <p align="center">
-  <a href="https://github.com/Jay1023CN/QuotaGlass/releases/download/v0.6.11/QuotaGlass-Windows-x64.exe"><img src="docs/readme/download-windows.png" width="160" alt="Download Windows x64"></a>
+  <a href="https://github.com/Jay1023CN/QuotaGlass/releases/download/v0.6.12/QuotaGlass-Windows-x64.exe"><img src="docs/readme/download-windows.png" width="160" alt="Download Windows x64"></a>
   &nbsp;
-  <a href="https://github.com/Jay1023CN/QuotaGlass/releases/download/v0.6.11/QuotaGlass-macOS-arm64.zip"><img src="docs/readme/download-macos.png" width="160" alt="Download macOS arm64"></a>
+  <a href="https://github.com/Jay1023CN/QuotaGlass/releases/download/v0.6.12/QuotaGlass-macOS-arm64.zip"><img src="docs/readme/download-macos.png" width="160" alt="Download macOS arm64"></a>
 </p>
 
 <p align="center"><a href="README.md">简体中文</a> · English · <a href="https://github.com/Jay1023CN/QuotaGlass/releases">All releases</a> · <a href="LICENSE">MIT</a></p>
@@ -26,10 +26,10 @@
 
 ## Download & install
 
-Choose your platform. Both platforms are now available at v0.6.11 and can still receive platform-specific updates; the separate Gemini dial and personal themes are Windows-only.
+Choose your platform. Both platforms are now available at v0.6.12 and can still receive platform-specific updates; the separate Gemini dial and personal themes are Windows-only.
 
-- **macOS 14+ (Apple silicon)** · [v0.6.11 ZIP](https://github.com/Jay1023CN/QuotaGlass/releases/download/v0.6.11/QuotaGlass-macOS-arm64.zip): move `QuotaGlass.app` to Applications and open it. It is not notarized, so the first time allow it under System Settings → Privacy & Security. It needs Node.js 20 or later. To build it yourself, run `./macos/build.sh`.
-- **Windows 10/11 (x64)** · [v0.6.11 EXE](https://github.com/Jay1023CN/QuotaGlass/releases/download/v0.6.11/QuotaGlass-Windows-x64.exe): run `QuotaGlass-Windows-x64.exe`. It needs neither Node.js nor .NET. To build it, run `cargo build --locked --release --bin QuotaGlass` in `windows/`.
+- **macOS 14+ (Apple silicon)** · [v0.6.12 ZIP](https://github.com/Jay1023CN/QuotaGlass/releases/download/v0.6.12/QuotaGlass-macOS-arm64.zip): move `QuotaGlass.app` to Applications and open it. It is not notarized, so the first time allow it under System Settings → Privacy & Security. It needs Node.js 20 or later. To build it yourself, run `./macos/build.sh`.
+- **Windows 10/11 (x64)** · [v0.6.12 EXE](https://github.com/Jay1023CN/QuotaGlass/releases/download/v0.6.12/QuotaGlass-Windows-x64.exe): run `QuotaGlass-Windows-x64.exe`. It needs neither Node.js nor .NET. To build it, run `cargo build --locked --release --bin QuotaGlass` in `windows/`.
 
 Both look for a new release every 12 hours, download and check it in the background, and install it once the card has been idle for a minute. If the new version does not start, the old one comes back. The right-click menu switches this off or offers an immediate update. Keep the Windows executable in a writable folder so it can update itself. It is unsigned: if Windows SmartScreen appears, choose More info → Run anyway only after verifying the file came from this repository.
 
