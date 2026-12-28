@@ -5,7 +5,7 @@
 <p align="center">Codex · Claude Code · Antigravity · Gemini（Windows）</p>
 
 <p align="center">
-  <a href="https://github.com/Jay1023CN/QuotaGlass/releases/download/v0.6.16/QuotaGlass-Windows-x64.exe"><img src="docs/readme/download-windows.png" width="160" alt="下载 Windows x64"></a>
+  <a href="https://github.com/Jay1023CN/QuotaGlass/releases/download/v0.6.17/QuotaGlass-Windows-x64.exe"><img src="docs/readme/download-windows.png" width="160" alt="下载 Windows x64"></a>
   &nbsp;
   <a href="https://github.com/Jay1023CN/QuotaGlass/releases/download/v0.6.16/QuotaGlass-macOS-arm64.zip"><img src="docs/readme/download-macos.png" width="160" alt="下载 macOS arm64"></a>
 </p>
@@ -26,12 +26,12 @@
 
 ## 下载安装
 
-选择对应平台的安装包。当前 Windows 和 macOS 版本为 v0.6.16，各平台独立更新，Gemini 独立表盘和个人主题仅限 Windows。
+选择对应平台的安装包。当前 Windows 版本为 v0.6.17，macOS 版本为 v0.6.16，各平台独立更新，Gemini 独立表盘和个人主题仅限 Windows。
 
 | | 文件 | 需要 |
 |---|---|---|
 | **Mac** | [v0.6.16 · ZIP](https://github.com/Jay1023CN/QuotaGlass/releases/download/v0.6.16/QuotaGlass-macOS-arm64.zip) | Apple 芯片，macOS 14 以上，[Node.js](https://nodejs.org/) 20 以上 |
-| **Windows** | [v0.6.16 · EXE](https://github.com/Jay1023CN/QuotaGlass/releases/download/v0.6.16/QuotaGlass-Windows-x64.exe) | Windows 10 或 11，64 位 |
+| **Windows** | [v0.6.17 · EXE](https://github.com/Jay1023CN/QuotaGlass/releases/download/v0.6.17/QuotaGlass-Windows-x64.exe) | Windows 10 或 11，64 位 |
 
 **Mac 第一次打开：** 解压后把 QuotaGlass 拖进“应用程序”，双击打开。应用没有经过苹果公证，系统会拦一次：到“系统设置 → 隐私与安全性”，点“仍要打开”。
 
@@ -39,7 +39,7 @@
 
 之后不用管更新：每 12 小时看一次有没有新版，在后台下载并校验，等卡片空闲一分钟才换上。新版打不开会自动退回旧版。想马上更新，右键点“立即更新”。右键菜单也可以关掉自动更新。
 
-**Windows 上卸载：** 右键菜单里关掉“开机自动启动”，再点“退出 QuotaGlass”，然后删掉这个 exe 和 `%LOCALAPPDATA%\QuotaGlass` 文件夹。接上过 Claude Code 的话，再从 `%USERPROFILE%\.claude\settings.json` 里移除 QuotaGlass 的 `statusLine` 接入设置，不要删除其他自定义配置。
+**Windows 上卸载：** 右键菜单“偏好设置”里关掉“开机自动启动”，再点“退出 QuotaGlass”，然后删掉这个 exe 和 `%LOCALAPPDATA%\QuotaGlass` 文件夹。接上过 Claude Code 的话，再从 `%USERPROFILE%\.claude\settings.json` 里移除 QuotaGlass 的 `statusLine` 接入设置，不要删除其他自定义配置。
 
 ## 实际效果
 
@@ -51,7 +51,7 @@
 
 每家一个表盘。外圈是 7 天额度，内圈是 5 小时额度，亮着的刻度就是还剩的部分。中间的大数字是最紧的那一个，下面写着多久后重置。周额度表盘的今日计划细针表示今天应保留的额度；低于计划线会变红并提示“超计划”。 当天首个真实周额度按到有效重置剩余的 24 小时份数均分，并固定当日计划；当晚不会因剩余小时变少而凭空扣减预算。剩 10% 以下会变红。
 
-Windows 卡片最多显示三家。四家都有有效读数时，右键点“四家同时连接时隐藏”可以选隐藏哪一家，默认隐藏 Claude。只剩三家或更少时，有读数的都会显示。
+Windows 卡片最多显示三家。四家都有有效读数时，右键选择“显示 → 四家同时连接时隐藏”可以选隐藏哪一家，默认隐藏 Claude。只剩三家或更少时，有读数的都会显示。
 
 ### 怎么用
 
@@ -60,17 +60,17 @@ Windows 卡片最多显示三家。四家都有有效读数时，右键点“四
 - **点表盘**，明细在原地展开：每个额度的倒计时、按现在的速度能用多久、够不够用到重置、今天建议最多再用多少、手里的重置券。额度确实紧张时，明细可能提示另一家有新鲜且充足读数的提供者；不会自动切换。
 - **左右拖表盘**换顺序，拖到最左边让它变成最大的一个。
 - **拖下边缘**在整圆和半圆之间切换，也可以点底部的三个小圆点。
-- **拖右下角**改大小（Windows 上卡片靠屏幕右边时，拖左下角），**拖空白处**移动卡片。Mac 上靠近日历、天气这些系统小组件，会出现落点的轮廓，松手就滑进去，间距和系统的一样；Windows 上对齐屏幕边缘。按住 Command（Windows 是 Ctrl）就不对齐。
+- **拖右下角**改大小（Windows 上卡片靠屏幕右边时，拖左下角），**拖空白处**移动卡片。Mac 上靠近日历、天气这些系统小组件，会出现落点的轮廓，松手就滑进去，间距和系统的一样；Windows 上仅在接近工作区边缘时显示对齐引导线，松手吸附；中间自由摆放。按住 Command（Windows 是 Ctrl）就不对齐。
 - **按 Esc**，拖到一半的操作会退回去。
-- **右键**打开菜单：刷新、大小、背景、玻璃、更新，以及开机后自动打开。
+- **右键**打开菜单：刷新和更新；Windows 将三种排版收进“布局”，背景、配色、字体和尺寸收进“外观”，桌面显示和偏好各自分组。
 
 ![半圆排版和一大两小排版](docs/layouts.webp)
 
-整张卡片的颜色在右键菜单的“背景”里选：紫色（默认）、蓝色、橙色、深蓝。打开“点开时换颜色”，点开哪一家就换成哪一家的颜色，收起也留着。
+整张卡片的颜色在右键菜单的“背景”里选（Windows：外观 → 背景）：紫色（Mac 默认）、蓝色（Windows 默认）、橙色、深蓝。Windows 另有樱雾主题。打开“点开时换颜色”，点开哪一家就换成哪一家的颜色，收起也留着。
 
 ![紫色背景和深蓝背景](docs/backgrounds.webp)
 
-**个人主题（仅 Windows）**：右键打开“配色方案”，可选 7 套预设。也可以单独调整各家表盘的颜色、更改数字字号和颜色，或勾选“桌面只显示圆环和数字”让背景透明。在“配色方案 → 保存当前外观到”里最多保存 3 套个人主题。点选已保存的主题即可恢复，卡片位置、大小和排列不变。
+**个人主题（仅 Windows）**：右键打开“外观 → 配色方案”，可选 7 套预设。也可以单独调整各家表盘的颜色、更改数字字号和颜色，或在“显示”中勾选“桌面只显示圆环和数字”让背景透明。在“外观 → 配色方案 → 保存当前外观到”里最多保存 3 套个人主题。点选已保存的主题即可恢复，卡片位置、大小和排列不变。
 
 ![Windows 上展开明细的卡片](docs/windows.webp)
 
@@ -87,7 +87,7 @@ Windows 卡片最多显示三家。四家都有有效读数时，右键点“四
 | | 来源 |
 |---|---|
 | **Codex** | 最近 6 小时的本机会话日志。Mac 和 Windows 上若没有刚读取的本地额度，会通过正在运行的官方 ChatGPT/Codex 桌面版读取账户现有额度（Windows 需 Microsoft Store 版），每分钟最多查询一次，不发起模型任务；读取失败保留旧读数及时间。也可在数据目录提供含 `observedAt` 和 `rateLimits` 的 `codex-status.json`，其中的 `rateLimitResetCredits` 只用于提醒 |
-| **Claude Code** | 本机桌面缓存和状态栏。Mac 上运行 `node src/connect-claude.mjs`，Windows 上在右键菜单点“接上 Claude Code 状态栏”。先备份设置，保留已有的自定义状态栏 |
+| **Claude Code** | 本机桌面缓存和状态栏。Mac 上运行 `node src/connect-claude.mjs`，Windows 上在右键菜单“偏好设置”点“接上 Claude Code 状态栏”。先备份设置，保留已有的自定义状态栏 |
 | **Antigravity** | 正在运行的桌面版、本机 CLI 状态栏和 `~/.usage/agy_quota_cache.json` 共用一个表盘。只显示 **Gemini Models** 额度池的最新有效读数，缺组时不使用 Claude/GPT 池替代 |
 | **重置公告** | [codex-resets.com](https://codex-resets.com/)、[claude-reset.com](https://claude-reset.com/)、[antigravity-resets.com](https://antigravity-resets.com/)，都是第三方网站，只用来提醒 |
 
