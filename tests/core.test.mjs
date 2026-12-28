@@ -31,6 +31,29 @@ test('canonical reset source only and no past schedule',()=>{const s={data:{sche
 test('Antigravity official usage command grouped response retains distinct pools',()=>{const d={command:{name:'usage',data:{groups:[{name:'Gemini models',buckets:[{id:'gemini-weekly',window:'weekly',remaining_fraction:.63,reset_time:'2026-12-29T01:00:00Z'},{id:'gemini-5h',window:'five_hour',remaining_fraction:.9,reset_time:'2026-12-24T12:00:00Z'}]},{name:'Claude and GPT models',buckets:[{id:'3p-weekly',window:'weekly',remaining_fraction:.4,reset_time:'2026-12-29T01:00:00Z'}]}]}}};const v=parseAntigravity(d,now);assert.equal(v.length,3);assert.equal(v[0].remaining,63);assert.equal(v[0].label,'7d');assert.equal(v[1].label,'5h');assert.notEqual(v[0].id,v[2].id)});
 import {parseUsageStatus} from '../src/adapters.mjs';
 test('usage-cli public JSON adapter uses only authentic percent and timestamps',()=>{const raw={schema_version:1,agents:{'claude-code':{available:true,updated_at:new Date(now-60000).toISOString(),five_hour:{used_percent:9,resets_at:(now+3*HOUR)/1000},seven_day:{used_percent:3,resets_at:(now+70*HOUR)/1000}},codex:{available:true,updated_at:new Date(now).toISOString(),seven_day:{used_percent:62,resets_at:(now+60*HOUR)/1000}}}};const v=parseUsageStatus(raw,now);assert.equal(v.claude.windows.length,2);assert.equal(v.codex.windows.length,1);assert.equal(v.claude.windows[0].remaining,91);assert.equal(Object.keys(parseUsageStatus({...raw,schema_version:9},now)).length,0)});
+test('usage snapshot Antigravity groups without resets_at use generated_at countdown',()=>{
+ const generated=now,updated=now-120000;
+ const raw={schema_version:1,generated_at:new Date(generated).toISOString(),agents:{antigravity:{available:true,updated_at:new Date(updated).toISOString(),age_seconds:120,groups:[{name:'GEMINI MODELS',five_hour:{used_percent:23.7,resets_in_seconds:4980},seven_day:{used_percent:53.9,resets_in_seconds:222180}}]}}};
+ const v=parseUsageStatus(raw,now);
+ assert.equal(v.antigravity.status,'live');
+ assert.equal(v.antigravity.observedAt,updated);
+ assert.deepEqual(v.antigravity.windows.map(w=>[w.label,w.remaining,w.resetAt,w.observedAt]),[['5h',100-23.7,generated+4980*1000,updated],['7d',100-53.9,generated+222180*1000,updated]]);
+ const stale=parseUsageStatus({...raw,agents:{antigravity:{...raw.agents.antigravity,updated_at:new Date(now-16*60000).toISOString()}}},now);
+ assert.equal(stale.antigravity.status,'stale');
+ assert.equal(stale.antigravity.observedAt,now-16*60000);
+});
+test('usage snapshot keeps resets_at and does not invent missing countdown resets',()=>{
+ const updated=new Date(now-60000).toISOString(),generated=new Date(now).toISOString();
+ const snap=(window,extra={})=>({schema_version:1,generated_at:generated,agents:{antigravity:{available:true,updated_at:updated,groups:[{name:'GEMINI MODELS',five_hour:window}]}},...extra});
+ const kept=parseUsageStatus(snap({used_percent:23.7,resets_at:(now+HOUR)/1000,resets_in_seconds:1}),now);
+ assert.equal(kept.antigravity.windows[0].resetAt,now+HOUR);
+ const unread=raw=>assert.equal(parseUsageStatus(raw,now).antigravity?.windows.length??0,0);
+ // Missing fields (as opposed to explicit JSON null) are also invalid.
+ const missingGenerated=snap({used_percent:23.7,resets_in_seconds:4980});
+ delete missingGenerated.generated_at;
+ unread(missingGenerated);
+ unread(snap({used_percent:23.7}));
+});
 import {bankedPlan} from '../src/core.mjs';import {parseBanked} from '../src/adapters.mjs';
 test('banked resets preserved as read-only counts and expiry, no opaque ids',()=>{const b=parseBanked({rateLimitResetCredits:{availableCount:1,credits:[{id:'must-not-retain',status:'available',resetType:'codexRateLimits',expiresAt:(now+44*HOUR)/1000}]}});assert.deepEqual(b,{availableCount:1,details:[{expiresAt:now+44*HOUR}]});const p=bankedPlan(w,b,[],now);assert.equal(p.plannedAt,now+42*HOUR);assert.equal(p.advice,'manual-review-before-expiry');assert.equal(bankedPlan(w,b,[],now,now+HOUR).advice,'manual-review-before-expiry');assert.equal(parseBanked({}),null)});
 import fs from 'node:fs';import os from 'node:os';import path from 'node:path';import {spawnSync} from 'node:child_process';import {recentCodexHistory} from '../src/adapters.mjs';

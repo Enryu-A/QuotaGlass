@@ -36,6 +36,36 @@ test('a provider that cannot be asked is read from what its app saved on this co
   assert.deepEqual(Object.values(local).map(p => [p.status, p.windows.map(w => w.remaining)]), [['live', [58]], ['live', [76]], ['live', [40]]]);
 });
 
+test('usage snapshot Antigravity countdown is read instead of hiding an older cache', t => {
+  const home = fs.mkdtempSync(path.join(os.tmpdir(), 'quotaglass-'));
+  t.after(() => fs.rmSync(home, {recursive: true, force: true}));
+  const now = Date.now(), generated = Math.floor(now / 1000);
+  const write = (file, value) => {
+    fs.mkdirSync(path.dirname(path.join(home, file)), {recursive: true});
+    fs.writeFileSync(path.join(home, file), JSON.stringify(value));
+  };
+  write('.usage/agy_quota_cache.json', {
+    fetched_at: (now - 10 * 60000) / 1000, groups: [{name: 'Gemini Models', five_hour: {remaining_percent: 40, resets_at: generated + 3600}}],
+  });
+  write('.usage/quota_snapshot.json', {
+    schema_version: 1, generated_at: new Date(generated * 1000).toISOString(),
+    agents: {antigravity: {available: true, updated_at: new Date(now - 120000).toISOString(), age_seconds: 120,
+      groups: [{name: 'GEMINI MODELS', five_hour: {used_percent: 23.7, resets_in_seconds: 4980}, seven_day: {used_percent: 53.9, resets_in_seconds: 222180}}]}},
+  });
+  const script = `import {readProviders} from ${JSON.stringify(new URL('../src/local.mjs', import.meta.url).href)};console.log(JSON.stringify((await readProviders(${now},[])).find(p=>p.id==='antigravity')))`;
+  const run = spawnSync(process.execPath, ['--input-type=module', '-e', script], {
+    env: {HOME: home, USERPROFILE: home, QUOTAGLASS_DATA_DIR: home, QUOTAGLASS_DISABLE_CODEX_RPC: '1', PATH: ''}, encoding: 'utf8',
+  });
+  assert.equal(run.status, 0, run.stderr);
+  const anti = JSON.parse(run.stdout);
+  assert.equal(anti.status, 'live');
+  assert.equal(anti.primaryObservedAt, now - 120000);
+  assert.deepEqual(anti.windows.map(w => [w.label, w.remaining, w.resetAt, w.observedAt]), [
+    ['5h', 100 - 23.7, (generated + 4980) * 1000, now - 120000],
+    ['7d', 100 - 53.9, (generated + 222180) * 1000, now - 120000],
+  ]);
+});
+
 test('a refill seconds before its deadline is an ordinary one', () => {
   const now = Date.now();
   const events = (durationMinutes, resetAt) => detectEvents({
