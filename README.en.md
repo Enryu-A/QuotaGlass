@@ -5,7 +5,7 @@
 <p align="center">Codex · Claude Code · Antigravity · Gemini (Windows)</p>
 
 <p align="center">
-  <a href="https://github.com/Jay1023CN/QuotaGlass/releases/download/v0.6.13/QuotaGlass-Windows-x64.exe"><img src="docs/readme/download-windows.png" width="160" alt="Download Windows x64"></a>
+  <a href="https://github.com/Jay1023CN/QuotaGlass/releases/download/v0.6.14/QuotaGlass-Windows-x64.exe"><img src="docs/readme/download-windows.png" width="160" alt="Download Windows x64"></a>
   &nbsp;
   <a href="https://github.com/Jay1023CN/QuotaGlass/releases/download/v0.6.13/QuotaGlass-macOS-arm64.zip"><img src="docs/readme/download-macos.png" width="160" alt="Download macOS arm64"></a>
 </p>
@@ -26,10 +26,10 @@
 
 ## Download & install
 
-Choose your platform. Both platforms are now available at v0.6.13 and can still receive platform-specific updates; the separate Gemini dial and personal themes are Windows-only.
+Choose your platform. Windows is at v0.6.14 and macOS is at v0.6.13; the platforms update independently; the separate Gemini dial and personal themes are Windows-only.
 
 - **macOS 14+ (Apple silicon)** · [v0.6.13 ZIP](https://github.com/Jay1023CN/QuotaGlass/releases/download/v0.6.13/QuotaGlass-macOS-arm64.zip): move `QuotaGlass.app` to Applications and open it. It is not notarized, so the first time allow it under System Settings → Privacy & Security. It needs Node.js 20 or later. To build it yourself, run `./macos/build.sh`.
-- **Windows 10/11 (x64)** · [v0.6.13 EXE](https://github.com/Jay1023CN/QuotaGlass/releases/download/v0.6.13/QuotaGlass-Windows-x64.exe): run `QuotaGlass-Windows-x64.exe`. It needs neither Node.js nor .NET. To build it, run `cargo build --locked --release --bin QuotaGlass` in `windows/`.
+- **Windows 10/11 (x64)** · [v0.6.14 EXE](https://github.com/Jay1023CN/QuotaGlass/releases/download/v0.6.14/QuotaGlass-Windows-x64.exe): run `QuotaGlass-Windows-x64.exe`. It needs neither Node.js nor .NET. To build it, run `cargo build --locked --release --bin QuotaGlass` in `windows/`.
 
 Both look for a new release every 12 hours, download and check it in the background, and install it once the card has been idle for a minute. If the new version does not start, the old one comes back. The right-click menu switches this off or offers an immediate update. Keep the Windows executable in a writable folder so it can update itself. It is unsigned: if Windows SmartScreen appears, choose More info → Run anyway only after verifying the file came from this repository.
 
@@ -66,11 +66,11 @@ When something changes, the menu bar or tray icon says what happened and why. A 
 
 ## Where the numbers come from
 
-- **Codex** reads up to 12 session logs from the last six hours, up to 512 KiB per file. A local `codex-status.json` can supply `observedAt`, `rateLimits` and optional `rateLimitResetCredits`. Credits are never redeemed.
+- **Codex** reads up to 12 session logs from the last six hours, up to 512 KiB per file. On Windows, when a current local reading is missing, the running official Microsoft Store Codex desktop package can supply the account’s existing quota via its read-only interface, at most once per minute, without making a model request. Failures keep the original reading and age. A local `codex-status.json` can supply `observedAt`, `rateLimits` and optional `rateLimitResetCredits`. Credits are never redeemed.
 - **Claude Code** uses its desktop cache and status line. Run `node src/connect-claude.mjs` on Mac or use the Windows tray menu to connect an unused status line.
 - **Antigravity** shows the newest valid desktop, CLI or cached reading for the **Gemini Models** pool on one dial. A missing or ambiguous pool is not replaced with Claude/GPT quota. The desktop app alone is enough. To connect the CLI status line, run `node src/connect-claude.mjs --antigravity` on Mac or `QuotaGlass-Windows-x64.exe --connect-antigravity` on Windows.
 
-Codex, Claude Code and Antigravity can read an existing `~/.usage/quota_snapshot.json`. Old readings dim and expired windows disappear. Quota refresh starts no provider CLI. The only direct quota request goes to the running Antigravity app on `127.0.0.1`, on every refresh, including one you ask for. The app itself may contact Google. About every five minutes QuotaGlass also reads three third-party reset announcement pages, [codex-resets.com](https://codex-resets.com/), [claude-reset.com](https://claude-reset.com/) and [antigravity-resets.com](https://antigravity-resets.com/), only to remind you; `QUOTAGLASS_DISABLE_RESET_FEED=1` turns that off. GitHub software updates run separately. QuotaGlass collects no telemetry.
+Codex, Claude Code and Antigravity can read an existing `~/.usage/quota_snapshot.json`. Old readings dim and expired windows disappear. On Windows, the read-only Codex fallback briefly starts the app-server bundled with the official running desktop app, communicating over standard input/output; `QUOTAGLASS_DISABLE_CODEX_RPC=1` disables it. The Antigravity quota request still goes to its running desktop app on `127.0.0.1` on every refresh, including one you ask for. These programs may contact their providers for account data. About every five minutes QuotaGlass also reads three third-party reset announcement pages, [codex-resets.com](https://codex-resets.com/), [claude-reset.com](https://claude-reset.com/) and [antigravity-resets.com](https://antigravity-resets.com/), only to remind you; `QUOTAGLASS_DISABLE_RESET_FEED=1` turns that off. GitHub software updates run separately. QuotaGlass collects no telemetry.
 
 ### Gemini (Windows only)
 
@@ -90,7 +90,7 @@ For the most reliable reading, open 设置 → 用量限额 in Gemini, then choo
 | macOS | Around 0.2 MB | Around 19 MB | Near 0% |
 | Windows | Around 1.5 MB | 3–6 MB | 0% |
 
-These are historical measurements: Mac mini and an older build on GitHub Windows Server 2025. Animation may use more resources. Intel Mac has no package. Pre-macOS 26 falls back to ordinary blur; its appearance on real hardware has not been verified. Windows Server 2025 was tested with sample quotas; normal Windows 10/11, multi-monitor configurations and live signed-in providers still need validation.
+These are historical measurements: Mac mini and an older build on GitHub Windows Server 2025. Animation may use more resources. Intel Mac has no package. Pre-macOS 26 falls back to ordinary blur; its appearance on real hardware has not been verified. Windows Server 2025 was tested with sample quotas, and the signed-in Codex account read has been verified on a real Windows desktop. More Windows 10/11 configurations, multi-monitor setups and signed-in Antigravity still need broader validation.
 
 [Report a problem](https://github.com/Jay1023CN/QuotaGlass/issues). If it helps, consider starring the repository so you can find it again.
 

@@ -513,9 +513,24 @@ pub fn read_providers(recent: &[Quota], now: f64, query_gemini: bool) -> Vec<Pro
     }
     let raw = file(data_dir().join("codex-status.json"));
     let at = epoch_ms(&raw["observedAt"]).unwrap_or_default();
-    let mut codex = newest("codex", vec![logged, parse_codex(&raw, at), snapshot("codex")], now);
+    let local = parse_codex(&raw, at);
+    let snap = snapshot("codex");
+    #[cfg(windows)]
+    let local_at = latest_open(&logged,now).max(latest_open(&local,now)).max(latest_open(&snap,now));
+    #[cfg(windows)]
+    let account = crate::codex::read(now, local_at);
+    #[cfg(windows)]
+    let account_at=latest_open(&account.windows,now);
+    let mut candidates=vec![logged,local,snap];
+    #[cfg(windows)]
+    candidates.push(account.windows.clone());
+    let mut codex = newest("codex", candidates, now);
     if codex.status == "live" && codex.windows[0].observed_at == at {
         codex.banked = parse_banked(&raw);
+    }
+    #[cfg(windows)]
+    if codex.status == "live" && codex.banked.is_none() && account_at>local_at && codex.windows[0].observed_at==account_at {
+        codex.banked=account.banked();
     }
 
     let saved = read_json::<LocalStatus>(&status_file(false)).map(|s| s.windows).unwrap_or_default();

@@ -5,7 +5,7 @@
 <p align="center">Codex · Claude Code · Antigravity · Gemini（Windows）</p>
 
 <p align="center">
-  <a href="https://github.com/Jay1023CN/QuotaGlass/releases/download/v0.6.13/QuotaGlass-Windows-x64.exe"><img src="docs/readme/download-windows.png" width="160" alt="下载 Windows x64"></a>
+  <a href="https://github.com/Jay1023CN/QuotaGlass/releases/download/v0.6.14/QuotaGlass-Windows-x64.exe"><img src="docs/readme/download-windows.png" width="160" alt="下载 Windows x64"></a>
   &nbsp;
   <a href="https://github.com/Jay1023CN/QuotaGlass/releases/download/v0.6.13/QuotaGlass-macOS-arm64.zip"><img src="docs/readme/download-macos.png" width="160" alt="下载 macOS arm64"></a>
 </p>
@@ -26,12 +26,12 @@
 
 ## 下载安装
 
-选择对应平台的安装包。当前 Windows 与 macOS 均已发布 v0.6.13，各平台仍可独立更新，Gemini 独立表盘和个人主题仅限 Windows。
+选择对应平台的安装包。当前 Windows 版本为 v0.6.14，macOS 版本为 v0.6.13，各平台独立更新，Gemini 独立表盘和个人主题仅限 Windows。
 
 | | 文件 | 需要 |
 |---|---|---|
 | **Mac** | [v0.6.13 · ZIP](https://github.com/Jay1023CN/QuotaGlass/releases/download/v0.6.13/QuotaGlass-macOS-arm64.zip) | Apple 芯片，macOS 14 以上，[Node.js](https://nodejs.org/) 20 以上 |
-| **Windows** | [v0.6.13 · EXE](https://github.com/Jay1023CN/QuotaGlass/releases/download/v0.6.13/QuotaGlass-Windows-x64.exe) | Windows 10 或 11，64 位 |
+| **Windows** | [v0.6.14 · EXE](https://github.com/Jay1023CN/QuotaGlass/releases/download/v0.6.14/QuotaGlass-Windows-x64.exe) | Windows 10 或 11，64 位 |
 
 **Mac 第一次打开：** 解压后把 QuotaGlass 拖进“应用程序”，双击打开。应用没有经过苹果公证，系统会拦一次：到“系统设置 → 隐私与安全性”，点“仍要打开”。
 
@@ -86,7 +86,7 @@ Windows 卡片最多显示三家。四家都有有效读数时，右键点“四
 
 | | 来源 |
 |---|---|
-| **Codex** | 最近 6 小时的本机会话日志。也可在数据目录提供含 `observedAt` 和 `rateLimits` 的 `codex-status.json`，其中的 `rateLimitResetCredits` 只用于提醒 |
+| **Codex** | 最近 6 小时的本机会话日志。Windows 上，若没有刚读取的本地额度，会通过正在运行的官方 Microsoft Store Codex 桌面版读取账户现有额度，每分钟最多查询一次，不发起模型任务；读取失败保留旧读数并按时间标记。也可在数据目录提供含 `observedAt` 和 `rateLimits` 的 `codex-status.json`，其中的 `rateLimitResetCredits` 只用于提醒 |
 | **Claude Code** | 本机桌面缓存和状态栏。Mac 上运行 `node src/connect-claude.mjs`，Windows 上在右键菜单点“接上 Claude Code 状态栏”。先备份设置，保留已有的自定义状态栏 |
 | **Antigravity** | 正在运行的桌面版、本机 CLI 状态栏和 `~/.usage/agy_quota_cache.json` 共用一个表盘。只显示 **Gemini Models** 额度池的最新有效读数，缺组时不使用 Claude/GPT 池替代 |
 | **重置公告** | [codex-resets.com](https://codex-resets.com/)、[claude-reset.com](https://claude-reset.com/)、[antigravity-resets.com](https://antigravity-resets.com/)，都是第三方网站，只用来提醒 |
@@ -103,8 +103,8 @@ Gemini 的 5 小时和 7 天额度共用一个独立表盘，与 Antigravity 里
 
 ## 隐私
 
-- 不发送提示词，不收集使用数据。刷新额度不启动供应商 CLI。
-- 仅向正在运行的 Antigravity 桌面版发起本机额度查询（`127.0.0.1`）。桌面版本身可能向 Google 更新数据。
+- 不发送提示词，不收集使用数据。Windows 的 Codex 账户额度查询只临时启动已运行的官方桌面版所带的 app-server，不发起聊天或模型任务；如不希望使用，可设置 `QUOTAGLASS_DISABLE_CODEX_RPC=1`。
+- Antigravity 额度查询发送到正在运行的桌面版（`127.0.0.1`）；Codex 额度查询通过官方 app-server 的本地标准输入/输出接口。两者本身可能向供应商更新账户数据。
 - 自己联网只做两件事：每 5 分钟左右看一次三个重置公告网站，和到 GitHub 看新版。设置环境变量 `QUOTAGLASS_DISABLE_RESET_FEED=1` 可以关掉公告。
 - 额度记录留在本机：Mac 在 `~/Library/Application Support/QuotaGlass`，Windows 在 `%LOCALAPPDATA%\QuotaGlass`，历史只留半天。
 
@@ -121,7 +121,7 @@ Mac 的数字来自一台 Mac mini，Windows 内存和 CPU 为旧版在 GitHub �
 
 - Intel 芯片的 Mac 没有安装包。
 - macOS 26 以前的系统没有新的玻璃材质，会用普通毛玻璃，这个样子还没有在真机上看过。
-- Windows 版在 GitHub 的 Windows Server 2025 上测过，用的是示例额度。普通的 Windows 10、11、多块显示器，以及真实登录的 Codex 和 Antigravity 还没有。
+- Windows 版在 GitHub 的 Windows Server 2025 上用示例额度测试过，并已在真实 Windows 桌面验证登录后的 Codex 账户额度读取。更多 Windows 10、11 配置、多块显示器及真实登录的 Antigravity 尚未完整验证。
 
 遇到问题欢迎[提交 Issue](https://github.com/Jay1023CN/QuotaGlass/issues)。如果 QuotaGlass 对你有帮助，欢迎 Star 仓库，方便日后找到它。
 

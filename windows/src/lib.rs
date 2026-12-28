@@ -1,5 +1,7 @@
 #[cfg(windows)]
 pub mod antigravity;
+#[cfg(windows)]
+mod codex;
 pub mod advice;
 pub mod cache;
 pub mod charms;
