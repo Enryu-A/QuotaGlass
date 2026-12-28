@@ -958,37 +958,31 @@ final class PanelView: NSView {
         let center = stage - 14
         let divider = center - 12
         let row = NSRect(x: 18, y: center-7, width: size.width-36, height: 14)
-        var label = "下次重置"
-        let labelSize = 10.5, itemSize = 11.5, gap = 16.0
-        func width(_ value: String, _ size: Double) -> Double {
-            Lettering.line(value, size: size, weight: .medium, color: .paper).size().width.rounded(.up)
-        }
-        var items = entries
-        var labelWidth = width(label,labelSize)
-        func contentWidth() -> Double {
-            labelWidth + gap + items.reduce(0) { $0 + width($1,itemSize) } + (items.count > 1 ? gap : 0)
-        }
-        if contentWidth()>row.width { label = "下一次"; labelWidth = width(label,labelSize) }
-        if contentWidth()>row.width { items=Array(items.prefix(1)) }
-        guard contentWidth()<=row.width else { return }
-        let x = (size.width-contentWidth())/2
-        let rule = NSBezierPath(); rule.move(to:NSPoint(x:18,y:divider)); rule.line(to:NSPoint(x:size.width-18,y:divider))
-        rule.lineWidth=0.5
-        NSColor.paper.withAlphaComponent(0.16*opacity).setStroke(); rule.stroke()
-        text(label,in:NSRect(x:x,y:row.minY,width:labelWidth+1,height:row.height),size:labelSize,
-             color:NSColor(srgbRed:0.66,green:0.77,blue:0.94,alpha:1),opacity:0.88*opacity)
-        var left=x+labelWidth+gap
-        for (i,item) in items.enumerated() {
-            if i>0 {
-                let center=left-gap/2
-                let separator=NSBezierPath()
-                separator.move(to:NSPoint(x:center,y:row.midY-3)); separator.line(to:NSPoint(x:center,y:row.midY+3))
-                separator.lineWidth=0.7
-                NSColor.paper.withAlphaComponent(0.35*opacity).setStroke(); separator.stroke()
+        guard let layout = ResetFooterLayout.fit(entries, width: row.width, measure: { value, size in
+            Lettering.line(value, size: size, weight: .medium, color: .paper).size().width
+        }) else { return }
+        let x = (size.width - layout.width) / 2
+        let rule = NSBezierPath()
+        rule.move(to: NSPoint(x: Metrics.margin, y: divider))
+        rule.line(to: NSPoint(x: size.width - Metrics.margin, y: divider))
+        rule.lineWidth = 0.5
+        NSColor.paper.withAlphaComponent(0.16 * opacity).setStroke(); rule.stroke()
+        text(layout.label, in: NSRect(x: x, y: row.minY, width: layout.labelWidth, height: row.height),
+             size: layout.labelSize, color: NSColor(srgbRed: 0.66, green: 0.77, blue: 0.94, alpha: 1),
+             opacity: 0.88 * opacity, beside: layout.itemSize)
+        var left = x + layout.labelWidth + layout.gap
+        for (i, item) in layout.items.enumerated() {
+            if i > 0 {
+                let center = left - layout.gap / 2
+                let separator = NSBezierPath()
+                separator.move(to: NSPoint(x: center, y: row.midY - 3))
+                separator.line(to: NSPoint(x: center, y: row.midY + 3))
+                separator.lineWidth = 0.7
+                NSColor.paper.withAlphaComponent(0.35 * opacity).setStroke(); separator.stroke()
             }
-            let w=width(item,itemSize)
-            text(item,in:NSRect(x:left,y:row.minY,width:w+1,height:row.height),size:itemSize,opacity:0.94*opacity)
-            left += w+gap
+            let w = layout.itemWidths[i]
+            text(item, in: NSRect(x: left, y: row.minY, width: w, height: row.height), size: layout.itemSize, opacity: 0.94 * opacity)
+            left += w + layout.gap
         }
     }
 
@@ -1004,24 +998,43 @@ final class PanelView: NSView {
     }
 
     private var moreButton: NSRect {
-        NSRect(x: openWidth - Metrics.margin - 20, y: stage + 4, width: 28, height: Metrics.detailHeader - 6)
+        let width = DetailHeadingLayout.buttonWidth
+        return NSRect(x: openWidth - Metrics.margin - width, y: stage + 4, width: width, height: Metrics.detailHeader - 6)
     }
 
-    private var refreshButton: NSRect { moreButton.offsetBy(dx: -28, dy: 0) }
+    private var refreshButton: NSRect { moreButton.offsetBy(dx: -DetailHeadingLayout.buttonWidth, dy: 0) }
 
-    private static let refreshMark: NSImage? = NSImage(systemSymbolName: "arrow.clockwise", accessibilityDescription: nil)?
-        .withSymbolConfiguration(.init(pointSize: 12, weight: .semibold).applying(.init(paletteColors: [.paper])))
+    private static func detailMark(_ symbol: String) -> NSImage? {
+        NSImage(systemSymbolName: symbol, accessibilityDescription: nil)?
+            .withSymbolConfiguration(.init(pointSize: 13, weight: .semibold).applying(.init(paletteColors: [.paper])))
+    }
+
+    private static let refreshMark = detailMark("arrow.clockwise")
+    private static let moreMark = detailMark("ellipsis")
+
+    private func mark(_ image: NSImage, in button: NSRect) {
+        let place = NSRect(x: button.midX - image.size.width / 2, y: button.midY - image.size.height / 2,
+                           width: image.size.width, height: image.size.height)
+        image.draw(in: place, from: .zero, operation: .sourceOver, fraction: 0.9, respectFlipped: true, hints: nil)
+    }
 
     private func draw(_ reading: Reading, now: Double) {
         let left = Metrics.margin, width = openWidth - left * 2
         var row = NSRect(x: left, y: stage + 2, width: width, height: Metrics.detailHeader - 2)
         NSColor.paper.withAlphaComponent(0.18).setFill()
         NSRect(x: left, y: stage, width: width, height: 0.5).fill()
-        text(reading.name, in: row, size: 15, weight: .bold)
-        text(
-            model.asked ? "正在更新" : updatedText(model.snapshot, provider: reading.id, now: now),
-            in: NSRect(x: left, y: row.minY, width: width - 54, height: row.height), size: 12, side: .right, opacity: 0.76
-        )
+        let status = model.asked ? "正在更新" : updatedText(model.snapshot, provider: reading.id, now: now)
+        let titleWidth = Lettering.line(reading.name, size: 15, weight: .bold, color: .paper).size().width
+        let statusWidth = Lettering.line(status, size: 12, weight: .medium, color: .paper).size().width
+        let heading = DetailHeadingLayout.fit(width: width, title: titleWidth, status: statusWidth)
+        text(reading.name, in: NSRect(x: left, y: row.minY, width: heading.titleWidth, height: row.height), size: 15, weight: .bold)
+        if heading.statusWidth > 0 {
+            // The status is secondary but legible, and shares the title's
+            // baseline rather than floating between two different centers.
+            let fitted = max(11.5, min(12, 12 * heading.statusWidth / max(1, statusWidth)))
+            text(status, in: NSRect(x: left + heading.statusOffset, y: row.minY, width: heading.statusWidth, height: row.height),
+                 size: fitted, side: .right, opacity: 0.80, beside: 15)
+        }
         for (key, button) in [("refresh", refreshButton), ("more", moreButton)] {
             NSColor.paper.withAlphaComponent(0.16 * (springs["over " + key]?.value ?? 0)).setFill()
             NSBezierPath(roundedRect: button.insetBy(dx: 1, dy: 1), xRadius: 8, yRadius: 8).fill()
@@ -1034,19 +1047,17 @@ final class PanelView: NSView {
                 context.rotate(by: glow.searchPhase * 5)
                 context.translateBy(x: -refreshButton.midX, y: -row.midY)
             }
-            let place = NSRect(
-                x: refreshButton.midX - mark.size.width / 2, y: row.midY - mark.size.height / 2 - 0.5,
-                width: mark.size.width, height: mark.size.height
-            )
-            mark.draw(
-                in: place, from: .zero, operation: .sourceOver, fraction: 0.9, respectFlipped: true, hints: nil
-            )
+            self.mark(mark, in: refreshButton)
             NSGraphicsContext.restoreGraphicsState()
         }
-        NSColor.paper.withAlphaComponent(0.9).setFill()
-        for dot in 0..<3 {
-            let x = moreButton.midX - 7 + Double(dot) * 5.5
-            NSBezierPath(ovalIn: NSRect(x: x, y: row.midY - 1.5, width: 3, height: 3)).fill()
+        if let mark = Self.moreMark { self.mark(mark, in: moreButton) }
+        else {
+            // Keep a visible affordance on any older system missing the symbol.
+            NSColor.paper.withAlphaComponent(0.9).setFill()
+            for dot in 0..<3 {
+                let x = moreButton.midX - 7 + Double(dot) * 5.5
+                NSBezierPath(ovalIn: NSRect(x: x, y: moreButton.midY - 1.5, width: 3, height: 3)).fill()
+            }
         }
         row.origin.y = stage + Metrics.detailHeader
         row.size.height = Metrics.line
@@ -1059,21 +1070,34 @@ final class PanelView: NSView {
     }
 
     private func draw(_ lines: [Reading.Line], of provider: String, from first: NSRect, now: Double) {
+        let windows: [Quota] = lines.compactMap { line in
+            if case .window(let quota) = line { return quota }
+            return nil
+        }
+        func width(_ value: String, _ size: Double, _ weight: NSFont.Weight) -> Double {
+            Lettering.line(value, size: size, weight: weight, color: .paper).size().width
+        }
+        let columns = DetailQuotaColumns.fit(width: first.width,
+            titles: windows.map { width($0.name, 13.5, .bold) },
+            values: windows.map { width(percent($0.remaining), Lettering.size(of: percent($0.remaining)), .bold) },
+            captions: windows.map { width(countdown($0.resetAt, now: now) + "重置", 13.5, .medium) })
         var row = first
         for line in lines {
             switch line {
             case .window(let quota):
-                let tint = Tint.of(provider), title = (quota.durationMinutes ?? 0) >= 10080 ? tint : tint.inner
-                let name = max(48, text(quota.name, in: row, size: 13.5, weight: .bold, color: title.color(0.5)) + 8)
-                text(
-                    percent(quota.remaining), in: NSRect(x: row.minX + name, y: row.minY, width: row.width - name, height: row.height),
-                    size: Lettering.size(of: percent(quota.remaining)), weight: .bold, color: quota.remaining <= 10 ? .lowText : .paper, beside: 13.5
-                )
-                let caption = countdown(quota.resetAt, now: now) + "重置"
-                // Next to its number where the row ends far away.
-                if Metrics.isWide(openWidth) {
-                    text(caption, in: NSRect(x: row.minX + name + 49, y: row.minY, width: row.width - name - 49, height: row.height), size: 13.5, opacity: 0.86)
-                } else { text(caption, in: row, size: 13.5, side: .right, opacity: 0.86) }
+                if let columns {
+                    let tint = Tint.of(provider), title = (quota.durationMinutes ?? 0) >= 10080 ? tint : tint.inner
+                    text(quota.name, in: NSRect(x: row.minX, y: row.minY, width: columns.titleWidth, height: row.height),
+                         size: 13.5, weight: .bold, color: title.color(0.5))
+                    let value = percent(quota.remaining)
+                    text(value, in: NSRect(x: row.minX + columns.valueOffset, y: row.minY, width: columns.valueWidth, height: row.height),
+                         size: Lettering.size(of: value), weight: .bold, side: .right,
+                         color: quota.remaining <= 10 ? .lowText : .paper, beside: 13.5)
+                    let caption = countdown(quota.resetAt, now: now) + "重置"
+                    let fitted = max(11.5, min(13.5, 13.5 * columns.captionWidth / max(1, width(caption, 13.5, .medium))))
+                    text(caption, in: NSRect(x: row.minX + columns.captionOffset, y: row.minY, width: columns.captionWidth, height: row.height),
+                         size: fitted, side: Metrics.isWide(openWidth) ? .left : .right, opacity: 0.86, beside: 13.5)
+                }
             case .group(let name): pair(name, "", in: row, weight: .semibold)
             case .note(let title, let value): pair(title, value, in: row, isClose: Metrics.isWide(openWidth))
             }
