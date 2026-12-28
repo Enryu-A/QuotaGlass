@@ -37,7 +37,7 @@ $reply = '{"rate_limits":{"five_hour":{"used_percentage":22,"resets_at":' + ($so
 'Claude Code shows: ' + ($reply | & $Program --claude-status | Out-String)
 
 # Windows Server switches animations off; most people have them on.
-Add-Type -Namespace Look -Name User -MemberDefinition '[DllImport("user32.dll")] public static extern bool SystemParametersInfo(uint a, uint b, IntPtr c, uint d); [DllImport("user32.dll")] public static extern bool SetCursorPos(int x, int y); [DllImport("user32.dll")] public static extern void mouse_event(uint f, uint x, uint y, uint d, IntPtr e); [DllImport("user32.dll")] public static extern void keybd_event(byte k, byte s, uint f, IntPtr e); [DllImport("user32.dll", CharSet = CharSet.Unicode)] public static extern IntPtr FindWindowEx(IntPtr p, IntPtr a, string c, string t); [DllImport("user32.dll", CharSet = CharSet.Unicode)] public static extern int GetWindowText(IntPtr w, System.Text.StringBuilder t, int n); [DllImport("user32.dll")] public static extern bool GetWindowRect(IntPtr w, int[] r); [DllImport("user32.dll")] public static extern int GetWindowLong(IntPtr w, int i); [DllImport("user32.dll")] public static extern bool IsWindowVisible(IntPtr w); [DllImport("user32.dll", CharSet = CharSet.Unicode)] public static extern bool SystemParametersInfoW(uint a, uint b, string c, uint d);'
+Add-Type -Namespace Look -Name User -MemberDefinition '[DllImport("user32.dll")] public static extern bool SystemParametersInfo(uint a, uint b, IntPtr c, uint d); [DllImport("user32.dll")] public static extern bool SetCursorPos(int x, int y); [DllImport("user32.dll")] public static extern void mouse_event(uint f, uint x, uint y, uint d, IntPtr e); [DllImport("user32.dll")] public static extern void keybd_event(byte k, byte s, uint f, IntPtr e); [DllImport("user32.dll", CharSet = CharSet.Unicode)] public static extern IntPtr FindWindowEx(IntPtr p, IntPtr a, string c, string t); [DllImport("user32.dll", CharSet = CharSet.Unicode)] public static extern int GetWindowText(IntPtr w, System.Text.StringBuilder t, int n); [DllImport("user32.dll")] public static extern bool GetWindowRect(IntPtr w, int[] r); [DllImport("user32.dll")] public static extern int GetWindowLong(IntPtr w, int i); [DllImport("user32.dll")] public static extern bool IsWindowVisible(IntPtr w); [DllImport("user32.dll")] public static extern uint GetDpiForWindow(IntPtr w); [DllImport("user32.dll")] public static extern IntPtr SendMessageW(IntPtr w, uint m, IntPtr p, IntPtr l); [DllImport("user32.dll", CharSet = CharSet.Unicode)] public static extern bool SystemParametersInfoW(uint a, uint b, string c, uint d);'
 [void][Look.User]::SystemParametersInfo(0x1043, 0, [IntPtr]1, 3)
 
 function Stop($process) { Stop-Process $process; $process.WaitForExit() }
@@ -141,19 +141,26 @@ function Press { [Look.User]::mouse_event(2, 0, 0, 0, [IntPtr]::Zero); Start-Sle
 function Release { [Look.User]::mouse_event(4, 0, 0, 0, [IntPtr]::Zero) }
 function Drag($x1, $y1, $x2, $y2) { Point $x1 $y1; Press; 1..25 | ForEach-Object { Point ($x1 + ($x2 - $x1) * $_ / 25) ($y1 + ($y2 - $y1) * $_ / 25) } }
 function Key($code) { [Look.User]::keybd_event($code, 0, 0, [IntPtr]::Zero); Start-Sleep -Milliseconds 60; [Look.User]::keybd_event($code, 0, 2, [IntPtr]::Zero); Start-Sleep -Milliseconds 120 }
-# Native popup navigation; the system still decides placement and which submenu opens.
+# The custom single-window menu has native keyboard navigation; the OS menu is the accessibility fallback.
 function OpenMenu($x = 177, $y = 20) {
     Point $x $y; [Look.User]::mouse_event(8, 0, 0, 0, [IntPtr]::Zero); [Look.User]::mouse_event(16, 0, 0, 0, [IntPtr]::Zero); Start-Sleep 1
 }
 function Down($n) { for ($i = 0; $i -lt $n; $i++) { Key 0x28 } }
 function EnterSubmenu { Key 0x27; Start-Sleep -Milliseconds 400 }
 function MenuFrames {
-    $next = [IntPtr]::Zero
-    while (($next = [Look.User]::FindWindowEx([IntPtr]::Zero, $next, '#32768', [NullString]::Value)) -ne [IntPtr]::Zero) {
-        if (![Look.User]::IsWindowVisible($next)) { continue }
-        $r = New-Object 'int[]' 4
-        if ([Look.User]::GetWindowRect($next, $r)) { [pscustomobject]@{ Left = $r[0]; Top = $r[1]; Right = $r[2]; Bottom = $r[3] } }
+    foreach ($class in 'QuotaGlassMenu', '#32768') {
+        $next = [IntPtr]::Zero
+        while (($next = [Look.User]::FindWindowEx([IntPtr]::Zero, $next, $class, [NullString]::Value)) -ne [IntPtr]::Zero) {
+            if (![Look.User]::IsWindowVisible($next)) { continue }
+            $r = New-Object 'int[]' 4
+            if ([Look.User]::GetWindowRect($next, $r)) { [pscustomobject]@{ Class = $class; Window = $next; Left = $r[0]; Top = $r[1]; Right = $r[2]; Bottom = $r[3] } }
+        }
     }
+}
+function MenuClick($m, $x, $y) {
+    $dpi = [Look.User]::GetDpiForWindow($m.Window) / 96.0
+    [void][Look.User]::SetCursorPos(($m.Left + [Math]::Round($x * $dpi)), ($m.Top + [Math]::Round($y * $dpi)))
+    Start-Sleep -Milliseconds 80; Press; Release; Start-Sleep -Milliseconds 400
 }
 function ShowDesktop { [Look.User]::keybd_event(0x5B, 0, 0, [IntPtr]::Zero); Key 0x44; [Look.User]::keybd_event(0x5B, 0, 2, [IntPtr]::Zero); Start-Sleep 2 }
 function Click($x, $y) { Point $x $y; Press; Release; Start-Sleep 1 }
@@ -196,34 +203,50 @@ Start-Sleep 4
 $c = Card; Same 'card in the upper right corner' "$($work.Right - $c.Right) $($c.Top - $work.Top) $($c.Right - $c.Left)" '16 16 524'
 ShowDesktop; Same 'above the shown desktop' (IsAbove) $true; Picture 'desktop colors'
 $corner = $c.Left, $c.Top
-# At the right screen edge Windows must keep both menu levels on screen.
-OpenMenu 511 20; Down 3; EnterSubmenu
+# At the right screen edge each level must fit, with its true rounded shadow.
+OpenMenu 511 20; Picture 'menu at screen edge, root'
+$rootMenu = @(MenuFrames); Same 'menu opened at right screen edge' ($rootMenu.Count -ge 1) $true
+$custom = @($rootMenu | Where-Object Class -eq 'QuotaGlassMenu')
+if (![System.Windows.Forms.SystemInformation]::HighContrast -and !$env:QUOTAGLASS_NATIVE_MENU) {
+    Same 'pinned desktop opens real layered menu' $custom.Count 1
+}
+Down 3; EnterSubmenu
 $menus = @(MenuFrames); $bounds = [System.Windows.Forms.Screen]::PrimaryScreen.Bounds
-Same 'menu and layout submenu opened at right screen edge' ($menus.Count -ge 2) $true
+if ($custom.Count -eq 1) {
+    Same 'single window reused by layout page' $menus.Count 1
+    Same 'same native window handle reused' $menus[0].Window $custom[0].Window
+} else {
+    Same 'native accessible submenu opened' ($menus.Count -ge 2) $true
+}
 foreach ($m in $menus) {
-    # Allow the native frame/shadow's outermost few pixels, not clipped rows.
     Same 'popup bounds stay on the screen' ($m.Left -ge ($bounds.Left - 4) -and $m.Top -ge ($bounds.Top - 4) -and $m.Right -le ($bounds.Right + 4) -and $m.Bottom -le ($bounds.Bottom + 4)) $true
 }
-# Check the actual menu pixels rather than just a flag in the program. High contrast
-# deliberately uses the system theme, so do not assert custom colors in that mode.
-if (![System.Windows.Forms.SystemInformation]::HighContrast) {
-    $sample = 0; $navy = 0
-    foreach ($m in $menus) {
-        $bitmap = New-Object System.Drawing.Bitmap ($m.Right - $m.Left), ($m.Bottom - $m.Top)
-        $g = [System.Drawing.Graphics]::FromImage($bitmap)
-        $g.CopyFromScreen($m.Left, $m.Top, 0, 0, $bitmap.Size)
-        for ($y = 8; $y -lt $bitmap.Height - 8; $y += 7) {
-            for ($x = 8; $x -lt $bitmap.Width - 8; $x += 7) {
-                $sample++; $color = $bitmap.GetPixel($x, $y)
-                if ($color.R -eq 19 -and $color.G -eq 29 -and $color.B -eq 47) { $navy++ }
-            }
+# Inspect the real composited window. Ignore translucent shadow margins. The
+# interior is cool-neutral, not a solid blue system menu paint.
+if ($custom.Count -eq 1) {
+    $m = $menus[0]; $dpi = [Look.User]::GetDpiForWindow($m.Window) / 96.0
+    $inset = [Math]::Round(26 * $dpi)
+    $bitmap = New-Object System.Drawing.Bitmap ($m.Right - $m.Left), ($m.Bottom - $m.Top)
+    $g = [System.Drawing.Graphics]::FromImage($bitmap)
+    $g.CopyFromScreen($m.Left, $m.Top, 0, 0, $bitmap.Size)
+    $sample = 0; $neutral = 0
+    for ($y = $inset; $y -lt $bitmap.Height - $inset; $y += 7) {
+        for ($x = $inset; $x -lt $bitmap.Width - $inset; $x += 7) {
+            $sample++; $color = $bitmap.GetPixel($x, $y)
+            if ($color.R -ge 8 -and $color.R -lt 100 -and $color.G -lt 100 -and $color.B -lt 100 -and ($color.B - $color.R) -lt 40) { $neutral++ }
         }
-        $g.Dispose(); $bitmap.Dispose()
     }
-    Same 'custom menu navy covers real menu surface' ($sample -gt 0 -and ($navy / $sample) -gt 0.45) $true
+    $g.Dispose(); $bitmap.Dispose()
+    Same 'neutral glass covers real menu interior' ($sample -gt 0 -and ($neutral / $sample) -gt 0.50) $true
 }
-Picture 'menu at screen edge'
+Picture 'menu at screen edge, layout'
 Key 0x25; Key 0x1B; Start-Sleep 1; Same 'menu left and escape closes without selecting' @(MenuFrames).Count 0
+# Synchronous cancellation must wake the modal loop without later mouse input.
+OpenMenu 511 20; $menu = MenuFrames | Where-Object Class -eq 'QuotaGlassMenu' | Select-Object -First 1
+if ($menu) {
+    [void][Look.User]::SendMessageW($menu.Window, 0x001F, [IntPtr]::Zero, [IntPtr]::Zero)
+    Start-Sleep 1; Same 'cancelmode immediately releases popup' @(MenuFrames).Count 0
+} else { Key 0x1B }
 Click 262 82; Picture 'desktop colors, detail'
 $d = Card; Same 'the dials stay where they are' "$($d.Left) $($d.Top)" "$($c.Left) $($c.Top)"
 Memory $p 'card with detail'
@@ -285,6 +308,20 @@ Drag 262 82 25 85; Picture 'before escape'; Key 0x1B; Start-Sleep 1; Picture 'af
 $h = Height; Drag 180 ($h - 3) 180 ($h - 47); Key 0x1B; Start-Sleep 1; Release; Expect 'escape while pulling the edge' 'ring' $usual
 # Top-level layout is a single submenu. Left returns and Escape leaves the arrangement untouched.
 OpenMenu; Picture 'menu'
+$menu = MenuFrames | Where-Object Class -eq 'QuotaGlassMenu' | Select-Object -First 1
+if ($menu) {
+    # Actual mouse path: layout is the third row after the first small gap,
+    # back header on the same layered HWND, outside click dismisses.
+    MenuClick $menu 58 116
+    $submenu = MenuFrames | Where-Object Class -eq 'QuotaGlassMenu' | Select-Object -First 1
+    Same 'mouse enters layout on same menu window' $submenu.Window $menu.Window
+    Picture 'menu, mouse entered layout'
+    MenuClick $submenu 27 47
+    Point 177 600; Press; Release; Start-Sleep 1
+    Same 'outside click dismisses menu without executing' @(MenuFrames).Count 0
+    Expect 'outside click preserves layout' 'ring' $usual
+    OpenMenu; Picture 'menu, reopened'
+}
 Down 3; EnterSubmenu; Down 2; Picture 'menu, layouts'; Key 0x25; Key 0x1B
 Same 'menus close without selecting' @(MenuFrames).Count 0; Expect 'layout escape preserves selection' 'ring' $usual
 OpenMenu; Down 3; EnterSubmenu; Down 2; Key 0x0D; Start-Sleep 1; Expect 'menu, one large' 'hero' $usual

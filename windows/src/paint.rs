@@ -406,7 +406,7 @@ impl Backdrop {
     }
 
     /// The color at a point of the canvas, in points.
-    fn sample(&self, x: f64, y: f64) -> [f64; 3] {
+    pub(crate) fn sample(&self, x: f64, y: f64) -> [f64; 3] {
         let (left, right, fx) = self.column(x);
         let (top, bottom, fy) = self.line(y);
         let across = |row: usize| mix(self.cell(left, row), self.cell(right, row), fx);
@@ -593,7 +593,7 @@ impl Canvas {
     }
 
     /// Paint one pixel of plain color over what is there.
-    fn blend(&mut self, x: usize, y: usize, color: [f64; 3], alpha: f64) {
+    pub(crate) fn blend(&mut self, x: usize, y: usize, color: [f64; 3], alpha: f64) {
         let p = &mut self.pixels[y * self.width + x];
         let keep = 1.0 - alpha;
         for (i, c) in [color[2], color[1], color[0], 1.0].into_iter().enumerate() {
@@ -644,7 +644,7 @@ impl Canvas {
     }
 
     /// Lay one color down through a mask, between pixels if need be.
-    fn mask(&mut self, m: &Mask, (left, top): (f64, f64), color: [f64; 3], alpha: f64) {
+    pub(crate) fn mask(&mut self, m: &Mask, (left, top): (f64, f64), color: [f64; 3], alpha: f64) {
         let (x0, y0) = (left.floor(), top.floor());
         let (fx, fy) = (left - x0, top - y0);
         let extra = (fx > 0.0 || fy > 0.0) as usize;
@@ -802,7 +802,7 @@ fn blurred(mut data: Vec<u8>, width: usize, height: usize, radius: usize) -> Vec
 }
 
 /// A rounded rectangle whose straight edges bend gradually into the corners, like Apple's continuous ones.
-struct Outline {
+pub(crate) struct Outline {
     half: (f64, f64),
     /// How far along each edge the bend begins.
     reach: f64,
@@ -811,7 +811,7 @@ struct Outline {
 }
 
 impl Outline {
-    fn new((width, height): (f64, f64), radius: f64) -> Self {
+    pub(crate) fn new((width, height): (f64, f64), radius: f64) -> Self {
         let reach = (radius * REACH).min(width / 2.0).min(height / 2.0);
         // As much is cut from the corner as a circle of this radius would cut.
         let kept = 1.0 - (2f64.sqrt() - 1.0) * radius / (reach * 2f64.sqrt());
@@ -819,7 +819,7 @@ impl Outline {
     }
 
     /// How far a point lies inside the rim, negative outside, and which way the rim faces there.
-    fn at(&self, x: f64, y: f64) -> (f64, (f64, f64)) {
+    pub(crate) fn at(&self, x: f64, y: f64) -> (f64, (f64, f64)) {
         let (px, py) = (x - self.half.0, y - self.half.1);
         let (qx, qy) = (px.abs() - self.half.0 + self.reach, py.abs() - self.half.1 + self.reach);
         if qx <= 0.0 || qy <= 0.0 {

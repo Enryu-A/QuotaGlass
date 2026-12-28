@@ -1597,6 +1597,7 @@ fn settings_file() -> PathBuf {
 }
 
 fn show_menu(owner: HWND) {
+    if with_app(|app| app.is_in_menu).unwrap_or(true) { return }
     // Keep the menu's provider IDs stable even if a refresh completes while it is open.
     let Some(dials) = with_app(|app| {
         let mut all = crate::view::readings_for(app.state.as_ref(), when::now(), app.settings.hidden_when_full());
@@ -1763,6 +1764,11 @@ fn show_menu(owner: HWND) {
         }
         with_app(|app| {
             app.is_in_menu = false;
+            // The modal menu temporarily owns focus itself. An actual switch
+            // to another app still dismisses an open tray card afterwards.
+            if app.popup.as_ref().is_some_and(|p| p.window != GetForegroundWindow()) {
+                app.close_popup();
+            }
             app.keep_open();
             // An outside click can change focus while desktop checks are suspended.
             SetTimer(app.main, DESKTOP, 60, None);
@@ -1800,7 +1806,6 @@ fn point(lparam: LPARAM) -> POINT {
 }
 
 unsafe extern "system" fn on_message(window: HWND, message: u32, wparam: WPARAM, lparam: LPARAM) -> LRESULT {
-    if let Some(result) = crate::menu::message(message, wparam, lparam) { return result; }
     let main = window == MAIN.load(Relaxed);
     let after = match message {
         WM_TIMER => with_app(|app| app.timer(window, wparam)).map(|_| After::Nothing),
@@ -1808,7 +1813,7 @@ unsafe extern "system" fn on_message(window: HWND, message: u32, wparam: WPARAM,
         SHOW if main => with_app(|app| app.open_popup(None)).map(|_| After::Nothing),
         LOST_FOCUS if main => with_app(|app| {
             // The popup may have been opened again since.
-            if app.popup.as_ref().is_some_and(|p| p.window != unsafe { GetForegroundWindow() }) {
+            if !app.is_in_menu && app.popup.as_ref().is_some_and(|p| p.window != unsafe { GetForegroundWindow() }) {
                 app.close_popup();
             }
         })

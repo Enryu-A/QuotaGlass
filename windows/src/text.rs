@@ -12,12 +12,13 @@ const FINER: usize = 4;
 
 pub struct Fonts {
     dc: HDC,
-    fonts: HashMap<(Font, i32), HFONT>,
+    fonts: HashMap<(Font, i32, bool), HFONT>,
+    menu: bool,
 }
 
 impl Default for Fonts {
     fn default() -> Self {
-        Self { dc: unsafe { CreateCompatibleDC(null_mut()) }, fonts: HashMap::new() }
+        Self { dc: unsafe { CreateCompatibleDC(null_mut()) }, fonts: HashMap::new(), menu: false }
     }
 }
 
@@ -33,14 +34,25 @@ impl Drop for Fonts {
 }
 
 impl Fonts {
-    fn font(&mut self, font: Font, height: i32) -> HFONT {
-        let dc = self.dc;
-        *self.fonts.entry((font, height)).or_insert_with(|| {
-            let (names, weight): (&[&str], i32) = match font {
+    /// The compact menu uses the modern UI text families without changing
+    /// any of the established typography on the quota card.
+    pub(crate) fn menu() -> Self { let mut fonts = Self::default(); fonts.menu = true; fonts }
+
+    fn font(&mut self, font: Font, height: i32, latin: bool) -> HFONT {
+        let (dc, menu) = (self.dc, self.menu);
+        *self.fonts.entry((font, height, latin)).or_insert_with(|| {
+            let (names, weight): (&[&str], i32) = if menu {
+                let faces: &[&str] = if latin {
+                    &["Segoe UI Variable Text", "Segoe UI Variable", "Segoe UI"]
+                } else {
+                    &["Microsoft YaHei UI", "Microsoft YaHei", "Segoe UI"]
+                };
+                (faces, if font == Font::Strong { 600 } else { 400 })
+            } else { match font {
                 Font::Text => (&["Microsoft YaHei UI", "Microsoft YaHei", "Segoe UI"], 400),
                 Font::Strong => (&["Microsoft YaHei UI", "Microsoft YaHei", "Segoe UI"], 700),
                 Font::Number => (&["Segoe UI Variable Display Semib", "Segoe UI Semibold", "Segoe UI"], 600),
-            };
+            } };
             let make = |name: &str| unsafe {
                 CreateFontW(
                     -height, 0, 0, 0, weight, 0, 0, 0, DEFAULT_CHARSET as u32, OUT_TT_PRECIS as u32,
@@ -101,9 +113,15 @@ impl Fonts {
     fn fine(&mut self, line: &[Run], pixels: f64) -> Mask {
         let nothing = Mask { width: 0, height: 0, data: Vec::new(), base: 0 };
         let height = pixels * FINER as f64;
+        let scripts;
+        let line = if self.menu {
+            scripts = menu_runs(line);
+            scripts.as_slice()
+        } else { line };
         let mut pieces = Vec::new();
         for run in line {
-            let handle = self.font(run.font, (height * run.size).round() as i32);
+            let latin = self.menu && run.text.chars().next().is_some_and(latin_script);
+            let handle = self.font(run.font, (height * run.size).round() as i32, latin);
             pieces.push(self.measure(run, handle, height * run.size));
         }
         let after = |run: &Run| (run.after * height).round() as i32;
@@ -147,6 +165,29 @@ impl Fonts {
     }
 }
 
+fn latin_script(c: char) -> bool {
+    !matches!(c as u32, 0x2e80..=0x9fff | 0xf900..=0xfaff | 0xff00..=0xffef | 0x20000..=0x3134f)
+}
+
+fn menu_runs<'a>(line: &[Run<'a>]) -> Vec<Run<'a>> {
+    let mut out = Vec::new();
+    for run in line {
+        let mut from = 0;
+        let mut script = run.text.chars().next().map(latin_script);
+        for (i, c) in run.text.char_indices() {
+            if script != Some(latin_script(c)) {
+                out.push(Run { text: &run.text[from..i], after: 0.0, ..*run });
+                from = i;
+                script = Some(latin_script(c));
+            }
+        }
+        if from < run.text.len() {
+            out.push(Run { text: &run.text[from..], ..*run });
+        }
+    }
+    out
+}
+
 /// One piece of a line, measured in fine pixels.
 struct Piece {
     letters: Vec<u16>,
@@ -163,7 +204,7 @@ impl Type for Fonts {
     }
 
     fn forget(&mut self) {
-        *self = Self::default();
+        *self = if self.menu { Self::menu() } else { Self::default() };
     }
 }
 
@@ -206,5 +247,19 @@ impl Picture {
 impl Drop for Picture {
     fn drop(&mut self) {
         unsafe { DeleteObject(self.bitmap) };
+    }
+}
+
+#[cfg(test)]
+mod menu_tests {
+    use super::*;
+    #[test]
+    fn mixed_menu_text_keeps_cjk_and_latin_runs_without_dropping_punctuation() {
+        let r = Run { text: "接上 Claude Code 状态栏（23–8）", font: Font::Text, size: 1.0, after: 0.1, alpha: 1.0 };
+        let runs = menu_runs(&[r]);
+        assert_eq!(runs.iter().map(|r| r.text).collect::<String>(), r.text);
+        assert_eq!(runs.iter().map(|r| r.text).collect::<Vec<_>>(), ["接上", " Claude Code ", "状态栏（", "23–8", "）"]);
+        assert!(runs[..runs.len() - 1].iter().all(|r| r.after == 0.0));
+        assert_eq!(runs.last().unwrap().after, 0.1);
     }
 }
