@@ -10,9 +10,9 @@ fn w(left:f64,t:f64,reset:f64)->Quota{
  let initial=daily_pace(&old,None,&[],now,None,true).unwrap();
  assert_eq!(initial.anchor_at,now);
  assert_eq!(initial.day_start,start);
- assert!((initial.target_reserve-60.*72./84.).abs()<1e-7);
+ assert!((initial.target_reserve-45.).abs()<1e-7);
  old.daily_pace=Some(initial.clone());
- let mut lower=w(48.,now+2.*HOUR,reset);
+ let mut lower=w(42.,now+2.*HOUR,reset);
  let pace=daily_pace(&lower,Some(&old),&[],now+2.*HOUR,None,true).unwrap();
  assert_eq!(pace,initial);
  lower.daily_pace=Some(pace);
@@ -56,4 +56,68 @@ fn w(left:f64,t:f64,reset:f64)->Quota{
  let later=daily_pace(&w(50.,next,reset),Some(&old),&[],next,None,true).unwrap();
  assert_eq!(later.anchor_remaining,50.);
  assert_eq!(later.day_start,next-1000.);
+}
+
+#[test] fn beijing_screenshot_and_old_cache_migrate_without_forgetting_use() {
+ let at=parse_iso("2026-12-28T15:25:00+08:00").unwrap();
+ let reset=parse_iso("2027-01-04T08:48:00+08:00").unwrap();
+ let mut a=w(99.,at,reset);
+ let mut p=daily_pace(&a,None,&[],at,None,true).unwrap();
+ assert_eq!((a.remaining-p.target_reserve).round(),14.);
+ assert_eq!(a.budget(),Some(99./7.));
+ let earlier=w(99.,at-HOUR,reset);
+ assert_eq!(daily_pace(&earlier,None,&[],at-HOUR,None,true).unwrap().target_reserve,p.target_reserve);
+ let correct_reserve=p.target_reserve;
+ p.target_reserve=93.;
+ a.daily_pace=Some(p);
+ let mut later=w(95.,at+HOUR,reset);
+ let migrated=daily_pace(&later,Some(&a),&[],at+HOUR,None,true).unwrap();
+ assert_eq!(migrated.anchor_at,at);
+ assert_eq!(migrated.anchor_remaining,99.);
+ assert_eq!(migrated.target_reserve,correct_reserve);
+ assert!((later.remaining-migrated.target_reserve-(99./7.-4.)).abs()<1e-9);
+ later.daily_pace=Some(migrated);
+ let pr=provider("codex","live",vec![later]);
+ assert_eq!(planning_caption(&pr,&pr.windows[0],at+HOUR),"今日10%");
+}
+#[test] fn final_24_hours_releases_the_fixed_daily_reserve() {
+ let (_,start,_)=sample();
+ let anchor=start+6.*HOUR;
+ let expiration=at_hour(local(anchor).day+1,12);
+ let mut earlier=w(90.,anchor,expiration);
+ let p=daily_pace(&earlier,None,&[],anchor,None,true).unwrap();
+ assert_eq!(p.target_reserve,45.);
+ earlier.daily_pace=Some(p);
+ let current=w(80.,expiration-24.*HOUR,expiration);
+ let released=daily_pace(&current,Some(&earlier),&[],current.observed_at,None,true).unwrap();
+ assert_eq!(released.anchor_at,anchor);
+ assert_eq!(released.target_reserve,0.);
+ assert_eq!(current.budget(),Some(80.));
+ assert_eq!(forecast(&w(80.,current.observed_at,current.observed_at),&[],current.observed_at).budget_today,None);
+}
+#[test] fn conditional_horizon_uses_day_slots_then_releases_without_adding_balance() {
+ let (_,start,_)=sample();
+ let at=start+8.*HOUR;
+ let mut a=w(84.,at,at+7.*24.*HOUR);
+ let mut s=AnnouncementScenario{at:at+30.*HOUR,url:"test".into(),global:true,superseded:false,valid_until:at+15.*60000.};
+ assert_eq!(a.budget(),Some(12.));
+ let p=daily_pace(&a,None,&[],at,Some(&s),true).unwrap();
+ assert_eq!(p.target_reserve,42.);
+ assert_eq!(p.horizon,s.at);
+ assert_eq!(p.reset_at,a.reset_at);
+ a.daily_pace=Some(p);
+ let current=w(78.,at+6.*HOUR,a.reset_at);
+ s.valid_until=current.observed_at+15.*60000.;
+ let released=daily_pace(&current,Some(&a),&[],current.observed_at,Some(&s),true).unwrap();
+ assert_eq!(released.target_reserve,0.);
+ assert_eq!(released.anchor_remaining,84.);
+ assert_eq!(current.budget(),Some(78./7.));
+}
+#[test] fn nighttime_whole_day_share_while_short_window_is_unchanged() {
+ let (_,start,_)=sample();
+ let at=at_hour(local(start).day+1,0)-HOUR;
+ let a=w(99.,at,at+168.*HOUR);
+ assert_eq!(a.budget(),Some(99./7.));
+ let short=Quota::new("short".into(),"5h",Some(1.),Some(at+5.*HOUR),Some(300),at).unwrap();
+ assert_eq!(forecast(&short,&[],at).budget_today,Some(99./5.));
 }

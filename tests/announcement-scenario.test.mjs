@@ -16,11 +16,9 @@ test('announced horizon is display only, not actual account reset or remaining',
  assert.equal(hint.superseded,false);
  assert.equal(p.windows[0].remaining,86);
  assert.equal(plan.deadline,reset);
- // The real conservative budget is relative to this machine's next midnight,
- // not a Beijing-specific absolute percentage; the public schedule never changes it.
- const local=new Date(now);
- const midnight=new Date(local.getFullYear(),local.getMonth(),local.getDate()+1).getTime();
- const expected=86*Math.min(1,(midnight-now)/(reset-now));
+ // The confirmed budget uses remaining whole-day slots, independent of local time zone;
+ // the public schedule never changes the official balance or deadline.
+ const expected=86/Math.max(1,Math.ceil((reset-now)/(24*HOUR)));
  assert.ok(Math.abs(plan.budgetToday-expected)<1e-9);
  assert.equal(plan.conditional,false);
 });

@@ -85,7 +85,7 @@ test('real provider selection uses latest source, with empty explicit Gemini dat
  const home=fs.mkdtempSync(path.join(os.tmpdir(),'quota-pool-'));t.after(()=>fs.rmSync(home,{recursive:true,force:true}));
  const write=(file,data)=>{const p=path.join(home,file);fs.mkdirSync(path.dirname(p),{recursive:true});fs.writeFileSync(p,JSON.stringify(data))};
  const script=`import {readProviders} from ${JSON.stringify(new URL('../src/local.mjs',import.meta.url).href)}; console.log(JSON.stringify((await readProviders(${now},[])).find(p=>p.id==='antigravity')))`;
- const read=()=>{const r=spawnSync(process.execPath,['--input-type=module','-e',script],{env:{HOME:home,USERPROFILE:home,QUOTAGLASS_DATA_DIR:home,PATH:''},encoding:'utf8'});assert.equal(r.status,0,r.stderr);return JSON.parse(r.stdout)};
+ const read=()=>{const r=spawnSync(process.execPath,['--input-type=module','-e',script],{env:{HOME:home,USERPROFILE:home,QUOTAGLASS_DATA_DIR:home,QUOTAGLASS_DISABLE_CODEX_RPC:'1',PATH:''},encoding:'utf8'});assert.equal(r.status,0,r.stderr);return JSON.parse(r.stdout)};
  write('antigravity-status.json',{observedAt:now-1000,windows:parse(pools).map(w=>({...w,observedAt:now-1000}))});
  assert.deepEqual(view(read().windows),view(selected()));
  write('antigravity-desktop.json',{attemptedAt:now,observedAt:now,windows:parse([pools[1]])});

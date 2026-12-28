@@ -29,7 +29,7 @@ test('a provider that cannot be asked is read from what its app saved on this co
   });
   const script = `import {readProviders} from ${JSON.stringify(new URL('../src/local.mjs', import.meta.url).href)};console.log(JSON.stringify(await readProviders()))`;
   const run = spawnSync(process.execPath, ['--input-type=module', '-e', script], {
-    env: {HOME: home, USERPROFILE: home, QUOTAGLASS_DATA_DIR: home, PATH: ''}, encoding: 'utf8',
+    env: {HOME: home, USERPROFILE: home, QUOTAGLASS_DATA_DIR: home, QUOTAGLASS_DISABLE_CODEX_RPC: '1', PATH: ''}, encoding: 'utf8',
   });
   assert.equal(run.status, 0, run.stderr);
   const local = JSON.parse(run.stdout);
@@ -52,7 +52,7 @@ test('local refresh reads three providers with no network or child tools when th
  const home=fs.mkdtempSync(path.join(os.tmpdir(),'local-quota-'));
  t.after(()=>fs.rmSync(home,{recursive:true,force:true}));
  const root=fileURLToPath(new URL('../',import.meta.url));
- const env={HOME:home,USERPROFILE:home,QUOTAGLASS_DATA_DIR:home,PATH:'',QUOTAGLASS_DISABLE_RESET_FEED:'1'};
+ const env={HOME:home,USERPROFILE:home,QUOTAGLASS_DATA_DIR:home,QUOTAGLASS_DISABLE_CODEX_RPC:'1',PATH:'',QUOTAGLASS_DISABLE_RESET_FEED:'1'};
  const run=(file,args=[],input='')=>{
   const result=spawnSync(process.execPath,[...args,path.join(root,'src',file)],{env,encoding:'utf8',input});
   assert.equal(result.status,0,result.stderr);
@@ -99,7 +99,7 @@ test('Antigravity is asked on every refresh, once when several refresh at the sa
  const {execFile}=await import('node:child_process');
  const {promisify}=await import('node:util');
  const home=fs.mkdtempSync(path.join(os.tmpdir(),'quota-hub-'));
- const env={HOME:home,USERPROFILE:home,QUOTAGLASS_DATA_DIR:home,PATH:''};
+ const env={HOME:home,USERPROFILE:home,QUOTAGLASS_DATA_DIR:home,QUOTAGLASS_DISABLE_CODEX_RPC:'1',PATH:''};
  const hub=path.join(home,'.gemini','antigravity','daemon');
  fs.mkdirSync(hub,{recursive:true});
  let calls=0,left=0.58,broken=false;

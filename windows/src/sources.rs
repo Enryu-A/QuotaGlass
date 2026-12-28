@@ -159,18 +159,31 @@ pub fn parse_antigravity(raw: &Value, at: f64) -> Vec<Quota> {
         .collect()
 }
 
+// Match usage's grouped Antigravity snapshot contract. Its generated_at is
+// truncated to a whole second, while carried weekly observations can be older.
+fn usage_antigravity_reset(w:&Value,generated:Option<f64>,agent_at:f64,observed:f64,minutes:i64,now:f64)->Option<f64>{
+    if let Some(reset)=w.get("resets_at") {return epoch_ms(reset).filter(|r|r.is_finite()&&*r<=8.64e15)}
+    let generated=generated.filter(|g|g.is_finite()&&*g>0.&&*g<=now&&agent_at<=*g+999.&&observed<=*g+999.)?;
+    let seconds=w["resets_in_seconds"].as_f64().filter(|s|s.is_finite()&&*s>0.&&*s<=minutes as f64*60.)?;
+    let end=generated+seconds*1000.;
+    (end>now&&end<=observed+minutes as f64*MINUTE+999.).then_some(end)
+}
+
 /// The optional, separately installed `usage` tool fills in a source that cannot be read directly.
 pub fn parse_usage_status(raw: &Value, now: f64) -> HashMap<&'static str, Provider> {
     let mut out = HashMap::new();
     if raw["schema_version"] != 1 {
         return out;
     }
+    let generated=epoch_ms(&raw["generated_at"]);
     for (key, id) in [("claude-code", "claude"), ("codex", "codex"), ("antigravity", "antigravity")] {
         let agent = &raw["agents"][key];
         let Some(at) = epoch_ms(&agent["updated_at"]).filter(|at| *at <= now + MINUTE) else { continue };
         if agent["available"] != true {
             continue;
         }
+        let grouped=id=="antigravity"&&agent["groups"].is_array();
+        if grouped&&(!at.is_finite()||at<=0.||at>now) {continue;}
         let groups: Vec<&Value> = match agent["groups"].as_array() {
             Some(groups) if id == "antigravity" => groups.iter().collect(),
             _ => vec![agent],
@@ -184,14 +197,19 @@ pub fn parse_usage_status(raw: &Value, now: f64) -> HashMap<&'static str, Provid
                     "codex" => format!("codex:{minutes}"),
                     _ => format!("antigravity:{}:{label}", group.unwrap_or_default()),
                 };
-                let (used, reset) = (g[key]["used_percent"].as_f64(), epoch_ms(&g[key]["resets_at"]));
-                if let Some(q) = Quota::new(window_id, label, used, reset, Some(minutes), at).filter(|q| q.reset_at > now) {
+                let w=&g[key];
+                let observed=if grouped&&w.get("updated_at").is_some(){
+                    let Some(value)=epoch_ms(&w["updated_at"]) else {continue;}; value
+                } else {at};
+                if grouped&&(!observed.is_finite()||observed<=0.||observed>now) {continue;}
+                let reset=if grouped {usage_antigravity_reset(w,generated,at,observed,minutes,now)} else {epoch_ms(&w["resets_at"])};
+                if let Some(q) = Quota::new(window_id, label, w["used_percent"].as_f64(), reset, Some(minutes), observed).filter(|q| q.reset_at > now) {
                     windows.push(Quota { group: group.map(str::to_owned), ..q });
                 }
             }
         }
         if !windows.is_empty() || id=="antigravity" && agent["groups"].is_array() {
-            let status = if windows.is_empty() {"unavailable"} else if now-at>STALE {"stale"} else {"live"};
+            let status = if windows.is_empty() {"unavailable"} else if if grouped {windows.iter().any(|w|now-w.observed_at>=STALE)} else {now-at>STALE} {"stale"} else {"live"};
             let mut p=provider(id,status,windows);
             if id=="antigravity" {p.primary_observed_at=Some(at);}
             out.insert(id,p);

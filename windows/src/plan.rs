@@ -46,6 +46,14 @@ pub struct DailyPace {
 }
 
 /// Same stable local-day baseline as JS. No assumed daily consumption.
+// A partial day is a spending day, not only the hours left before local midnight.
+fn weekly_day_budget(remaining:f64,anchor_at:f64,deadline:f64)->f64 {
+    remaining/((deadline-anchor_at)/DAY).ceil().max(1.)
+}
+fn weekly_day_reserve(remaining:f64,anchor_at:f64,deadline:f64,now:f64)->f64 {
+    if deadline-now<=DAY {0.} else {remaining-weekly_day_budget(remaining,anchor_at,deadline)}
+}
+
 pub fn daily_pace(w:&Quota, old:Option<&Quota>, history:&[Quota], now:f64,
     scenario:Option<&crate::resets::AnnouncementScenario>, live:bool) -> Option<DailyPace> {
     if w.duration_minutes!=Some(10080)||w.reset_unknown { return None; }
@@ -64,7 +72,8 @@ pub fn daily_pace(w:&Quota, old:Option<&Quota>, history:&[Quota], now:f64,
     let correction=old.is_some_and(|p|w.remaining>p.remaining&&w.observed_at>p.observed_at);
     if let Some(p)=previous.filter(|p|same_day&&same_cycle&&same_horizon&&!correction&&(0.0..=100.0).contains(&p.target_reserve)&&p.anchor_at>=day_start&&
         p.anchor_at<=w.observed_at&&(p.target_reserve..=100.).contains(&p.anchor_remaining)) {
-        return Some(p.clone());
+        // Preserve the real anchor, while migrating old hourly reserves and releasing the last 24h.
+        return Some(DailyPace {target_reserve:weekly_day_reserve(p.anchor_remaining,p.anchor_at,p.horizon,now),..p.clone()});
     }
     let mut samples:Vec<&Quota>=if correction||previous.is_some()&&!same_horizon{vec![]}else{
         history.iter().filter(|x|x.id==w.id&&(x.reset_at-w.reset_at).abs()<=120_000.&&
@@ -78,7 +87,7 @@ pub fn daily_pace(w:&Quota, old:Option<&Quota>, history:&[Quota], now:f64,
     let observed=samples.get(begin).copied();
     let anchor_at=observed.map_or(w.observed_at,|x|x.observed_at);
     let anchor_remaining=observed.map_or(w.remaining,|x|100.-x.used);
-    let target_reserve=if early.is_some(){0.}else{(anchor_remaining*(horizon-day_end).max(0.)/(horizon-anchor_at)).clamp(0.,anchor_remaining)};
+    let target_reserve=weekly_day_reserve(anchor_remaining,anchor_at,horizon,now);
     Some(DailyPace { day_start,day_end,reset_at:w.reset_at,horizon,early:early.is_some(),anchor_at,anchor_remaining,target_reserve })
 }
 
@@ -170,7 +179,8 @@ pub fn forecast(window: &Quota, history: &[Quota], now: f64) -> Plan {
     if window.reset_unknown && left > 0.0 {
         return plan("measuring", deadline, None, None);
     }
-    let budget = (left * ((next_midnight(now) - now) / (deadline - now)).min(1.0)).clamp(0.0, left);
+    let budget = if window.duration_minutes==Some(10080) { weekly_day_budget(left,now,deadline) }
+        else { (left * ((next_midnight(now) - now) / (deadline - now)).min(1.0)).clamp(0.0, left) };
     if left == 0.0 {
         return plan("empty", deadline, Some(now), Some(0.0));
     }

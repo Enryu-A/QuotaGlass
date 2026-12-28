@@ -1,5 +1,6 @@
 import {primaryAntigravityWindows,antigravityQuotaResponse} from './antigravity-pool.mjs';
 import {desktopPause,desktopQuota} from './antigravity.mjs';
+import {readCodexAccount,accountBanked} from './codex.mjs';
 import fs from 'node:fs';import path from 'node:path';import os from 'node:os';import {windowOf,epochMs} from './core.mjs';import {readJSON,atomicJSON,dataDir,parseCodex,parseBanked,parseAntigravity,parseClaude,parseUsageStatus,recentCodexHistory} from './adapters.mjs';
 const home=os.homedir();
 // Chromium Simple Cache filenames are the low 64 bits of the cache key hash.
@@ -79,7 +80,7 @@ async function readAntigravity(now,select,cli,cache){
  return current;
 }
 
-export async function readProviders(now=Date.now(),recent=recentCodexHistory(now)){
+export async function readProviders(now=Date.now(),recent=recentCodexHistory(now),readAccount=readCodexAccount){
  const usage=path.join(home,'.usage');
  const snapshot=parseUsageStatus(readJSON(path.join(usage,'quota_snapshot.json')),now);
  const saved=readJSON(path.join(dataDir(),'claude-status.json'));
@@ -105,9 +106,16 @@ export async function readProviders(now=Date.now(),recent=recentCodexHistory(now
   const status=!windows.length?'unavailable':windows.some(w=>now-w.observedAt>=15*60000)?'stale':'live';
   return {id,name,status,windows,...(id==='antigravity'&&time?{primaryObservedAt:time}:{})};
  }
- const account=select('codex','Codex',[...new Map(recent.filter(w=>w.observedAt===latest).map(w=>[w.id,w])).values()],parseCodex(codex,epochMs(codex?.observedAt)));
- if(account.status==='live'&&account.windows[0].observedAt===epochMs(codex?.observedAt))account.banked=parseBanked(codex);
- return [account,
-  select('claude','Claude Code',saved?.windows,parseClaude(hook,epochMs(hook?._received_at_ts)),...await claudeDesktop()),
-  await readAntigravity(now,select,anti,cacheSource(readJSON(path.join(usage,'agy_quota_cache.json'))))];
+ const logs=[...new Map(recent.filter(w=>w.observedAt===latest).map(w=>[w.id,w])).values()];
+ const manual=parseCodex(codex,epochMs(codex?.observedAt));
+ const local=select('codex','Codex',logs,manual);
+ const localAt=local.windows.reduce((t,w)=>Math.max(t,w.observedAt),0);
+ const [desktop,claude,antigravity]=await Promise.all([
+  readAccount(now,localAt),claudeDesktop(),readAntigravity(now,select,anti,cacheSource(readJSON(path.join(usage,'agy_quota_cache.json'))))]);
+ const account=select('codex','Codex',logs,manual,desktop?.windows);
+ if(account.status==='live'){
+  if(desktop?.windows?.includes(account.windows[0]))account.banked=accountBanked(desktop);
+  else if(manual.includes(account.windows[0]))account.banked=parseBanked(codex);
+ }
+ return [account,select('claude','Claude Code',saved?.windows,parseClaude(hook,epochMs(hook?._received_at_ts)),...claude),antigravity];
 }

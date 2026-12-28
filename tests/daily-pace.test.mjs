@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { dailyPace, HOUR } from '../src/core.mjs';
+import { dailyPace, forecast, HOUR } from '../src/core.mjs';
 const now = new Date(2026,11,27,12).getTime();
 const dayStart = new Date(2026,11,27,0).getTime();
 const dayEnd = new Date(2026,11,28,0).getTime();
@@ -13,8 +13,8 @@ test('real day baseline yields stable marker and no inferred daily usage',()=>{
  assert.equal(initial.anchorAt,now);
  assert.equal(initial.dayStart,dayStart);
  assert.equal(initial.dayEnd,dayEnd);
- assert.ok(Math.abs(initial.targetReserve-60*72/84)<1e-9);
- const later=w(48,now+2*HOUR);
+ assert.ok(Math.abs(initial.targetReserve-45)<1e-9);
+ const later=w(42,now+2*HOUR);
  assert.deepEqual(pace(later,{...a,dailyPace:initial},[],now+2*HOUR),initial);
  assert.ok(later.remaining<initial.targetReserve);
 });
@@ -63,4 +63,60 @@ test('stale/small windows, unknown resets, missing/corrupt baselines and local-d
  assert.equal(next.anchorRemaining,50);
  const malformed={...prior,anchorAt:now+HOUR,targetReserve:99};
  assert.notEqual(pace(old,{...old,dailyPace:malformed}).targetReserve,99);
+});
+
+test('Beijing screenshot: 99% with 6d17h23m left has a whole-day 14% budget',()=>{
+ const at=Date.parse('2026-12-28T15:25:00+08:00');
+ const resetAt=Date.parse('2027-01-04T08:48:00+08:00');
+ const a=w(99,at,resetAt);
+ const p=pace(a,null,[],at);
+ assert.equal(Math.round(a.remaining-p.targetReserve),14);
+ assert.equal(forecast(a,[],at).budgetToday,99/7);
+ // An earlier reading that same afternoon has the same day allocation.
+ const earlier=w(99,at-HOUR,resetAt);
+ assert.equal(pace(earlier,null,[],at-HOUR).targetReserve,p.targetReserve);
+ // Migrating an old cached hourly reserve must not forget the usage since the real anchor.
+ const old={...a,dailyPace:{...p,targetReserve:93}};
+ const later=w(95,at+HOUR,resetAt);
+ const migrated=pace(later,old,[],at+HOUR);
+ assert.equal(migrated.anchorAt,at);
+ assert.equal(migrated.anchorRemaining,99);
+ assert.equal(migrated.targetReserve,p.targetReserve);
+ assert.ok(Math.abs(later.remaining-migrated.targetReserve-(99/7-4))<1e-9);
+ assert.equal(Math.round(later.remaining-migrated.targetReserve),10);
+});
+test('whole-day budget releases the remaining quota when the final 24 hours starts',()=>{
+ const anchor=dayStart+6*HOUR, expiration=dayEnd+12*HOUR;
+ const earlier=w(90,anchor,expiration);
+ const p=pace(earlier,null,[],anchor);
+ assert.equal(p.targetReserve,45);
+ const current=w(80,anchor+6*HOUR,expiration);
+ assert.equal(expiration-current.observedAt,24*HOUR);
+ const released=pace(current,{...earlier,dailyPace:p},[],current.observedAt);
+ assert.equal(released.anchorAt,anchor);
+ assert.equal(released.targetReserve,0);
+ assert.equal(forecast(current,[],current.observedAt).budgetToday,80);
+ assert.equal(forecast({...current,resetAt:current.observedAt},[],current.observedAt).budgetToday,null);
+});
+test('effective reset uses confirmed day slots while longer announcements stay conditional',()=>{
+ const at=dayStart+8*HOUR, a=w(84,at,at+7*24*HOUR);
+ const s={at:at+30*HOUR,validUntil:at+15*60000,superseded:false,global:true};
+ assert.equal(forecast(a,[],at).budgetToday,12);
+ const p=pace(a,null,[],at,s);
+ assert.equal(p.targetReserve,42);
+ assert.equal(p.horizon,s.at);
+ assert.equal(p.resetAt,a.resetAt);
+ const next=w(78,at+6*HOUR,a.resetAt);
+ const released=pace(next,{...a,dailyPace:p},[],next.observedAt,{...s,validUntil:next.observedAt+15*60000});
+ assert.equal(released.targetReserve,0);
+ assert.equal(released.anchorRemaining,84);
+ assert.equal(forecast(next,[],next.observedAt).budgetToday,78/7);
+});
+test('night-time planning uses a day share, and the 5h window retains the existing formula',()=>{
+ const at=dayEnd-HOUR;
+ const resetAt=at+168*HOUR;
+ const a=w(99,at,resetAt);
+ assert.equal(forecast(a,[],at).budgetToday,99/7);
+ const short={...a,durationMinutes:300,resetAt:at+5*HOUR};
+ assert.equal(forecast(short,[],at).budgetToday,99/5);
 });

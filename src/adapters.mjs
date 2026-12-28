@@ -22,12 +22,35 @@ export function parseAntigravity(obj,at=Date.now()){
  const rows=Array.isArray(raw?.groups)?raw.groups.flatMap(g=>Array.isArray(g?.buckets)?g.buckets.map(b=>({...b,group:g.name??g.displayName})):[]):Array.isArray(raw)?raw:Array.isArray(raw?.quotas)?raw.quotas:Array.isArray(raw?.limits)?raw.limits:Array.isArray(raw?.quotaLimits)?raw.quotaLimits:[];
  const found=[];for(const x of rows){if(!x||typeof x!=='object'||Array.isArray(x))continue;const group=String(x.modelGroup??x.group??x.model_group??'').trim();const reset=x.resetsAt??x.resetAt??x.reset_time??x.resetTime;const remaining=x.remainingPercent??x.remaining_percentage??(typeof (x.remainingFraction??x.remaining_fraction)==='number'?(x.remainingFraction??x.remaining_fraction)*100:null);const windowName=String(x.window??'').toLowerCase();const duration=x.windowDurationMins??x.windowMinutes??x.window_minutes??(windowName==='weekly'?10080:windowName.includes('hour')||windowName==='5h'?300:null);const label=(duration===10080?'7d':duration===300?'5h':null)??x.window??x.limitName;if(!group||typeof remaining!=='number'||!label||!epochMs(reset)||epochMs(reset)<=0)continue;const w=windowOf({id:`antigravity:${group}:${label}`,label:String(label),used:100-remaining,reset,duration,at});if(w)found.push({...w,group});}return found;
 }
+// usage's grouped Antigravity status omits resets_at and publishes a
+// countdown relative to the snapshot generation time. Its carried weekly
+// reading can have a different observation time from the newest 5h reading.
+function usageAntigravityReset(w,generated,agentAt,observed,minutes,now){
+ if(Object.hasOwn(w,'resets_at')){const end=epochMs(w.resets_at);return Number.isFinite(end)&&end<=8.64e15?w.resets_at:null;}
+ const seconds=w.resets_in_seconds;
+ // generated_at has one-second precision. Allow its truncation of the
+ // observation timestamp, never a future snapshot or an impossible cycle.
+ if(!Number.isFinite(generated)||generated<=0||generated>now||agentAt>generated+999||observed>generated+999||
+    !Number.isFinite(seconds)||seconds<=0||seconds>minutes*60)return null;
+ const end=generated+seconds*1000;
+ return end>now&&end<=observed+minutes*60000+999?end:null;
+}
 export function parseUsageStatus(raw,now=Date.now()){
  if(raw?.schema_version!==1)return {};const out={};const map={"claude-code":"claude",codex:"codex",antigravity:"antigravity"};
+ const generated=epochMs(raw.generated_at);
  for(const [key,id] of Object.entries(map)){const a=raw.agents?.[key];if(!a?.available)continue;const at=epochMs(a.updated_at);if(!at||at>now+60000)continue;const windows=[];
-  const groups=id==='antigravity'&&Array.isArray(a.groups)?a.groups.map(g=>({...g,group:g.name??g.label??g.id??'group'})):[a];
-  for(const g of groups)for(const [k,minutes,label] of [['five_hour',300,'5h'],['seven_day',10080,'7d']]){const w=g[k];const wid=id==='claude'?`claude:${k}`:id==='codex'?`codex:${minutes}`:`antigravity:${g.group}:${label}`;const q=windowOf({id:wid,label,used:w?.used_percent,reset:w?.resets_at,duration:minutes,at});if(q&&q.resetAt>now)windows.push({...q,...(g.group?{group:g.group}:{})});}
-  if(windows.length||(id==='antigravity'&&Array.isArray(a.groups)))out[id]={id,name:id==='claude'?'Claude Code':id==='codex'?'Codex':'Antigravity',status:!windows.length?'unavailable':now-at>15*60000?'stale':'live',windows,source:'local snapshot',...(id==='antigravity'?{observedAt:at}:{})};
+  const grouped=id==='antigravity'&&Array.isArray(a.groups);
+  if(grouped&&(!Number.isFinite(at)||at<=0||at>now))continue;
+  const groups=grouped?a.groups.map(g=>({...g,group:g.name??g.label??g.id??'group'})):[a];
+  for(const g of groups)for(const [k,minutes,label] of [['five_hour',300,'5h'],['seven_day',10080,'7d']]){
+   const w=g[k];if(!w||typeof w!=='object')continue;
+   const observed=grouped&&Object.hasOwn(w,'updated_at')?epochMs(w.updated_at):at;
+   if(grouped&&(!Number.isFinite(observed)||observed<=0||observed>now))continue;
+   const reset=grouped?usageAntigravityReset(w,generated,at,observed,minutes,now):w.resets_at;
+   const wid=id==='claude'?`claude:${k}`:id==='codex'?`codex:${minutes}`:`antigravity:${g.group}:${label}`;
+   const q=windowOf({id:wid,label,used:w.used_percent,reset,duration:minutes,at:observed});if(q&&q.resetAt>now)windows.push({...q,...(g.group?{group:g.group}:{})});
+  }
+  if(windows.length||grouped)out[id]={id,name:id==='claude'?'Claude Code':id==='codex'?'Codex':'Antigravity',status:!windows.length?'unavailable':(grouped?windows.some(w=>now-w.observedAt>=15*60000):now-at>15*60000)?'stale':'live',windows,source:'local snapshot',...(id==='antigravity'?{observedAt:at}:{})};
  }return out;
 }
 // Bounded, local-only recent Codex telemetry; never persists conversation text.

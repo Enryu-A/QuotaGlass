@@ -1,5 +1,6 @@
 import {primaryAntigravityWindows} from './antigravity-pool.mjs';
 export const HOUR=3600000;
+const DAY=24*HOUR;
 const clamp=(x,a,b)=>Math.max(a,Math.min(b,x));
 const finite=x=>typeof x==='number'&&Number.isFinite(x);
 export function epochMs(v){if(typeof v==='number'&&Number.isFinite(v))return v<1e12?v*1000:v;if(typeof v==='string'&&/^\d{4}-\d{2}-\d{2}T/.test(v)){const t=Date.parse(v);return Number.isFinite(t)?t:null}return null;}
@@ -27,13 +28,16 @@ export function compactHistory(rows,windows=[]){
  }
  return kept.sort((a,b)=>a.observedAt-b.observedAt).slice(-2000);
 }
+// Treat a partial day as one spending day; do not prorate it to local midnight.
+const weeklyDayBudget=(remaining,anchorAt,deadline)=>remaining/Math.max(1,Math.ceil((deadline-anchorAt)/DAY));
+const weeklyDayReserve=(remaining,anchorAt,deadline,now)=>deadline-now<=DAY?0:remaining-weeklyDayBudget(remaining,anchorAt,deadline);
 export function forecast(window,history,now=Date.now()){
  const r=window.remaining, official=window.resetAt;
  if(official<=now)return {state:'awaiting-reset',remaining:r,deadline:official,eta:null,budgetToday:null};
  // Only the provider-returned reset and current balance may determine the budget.
  const deadline=official, until=(deadline-now)/HOUR;
  const today=new Date(now);today.setHours(24,0,0,0);
- const budgetToday=clamp(r*Math.min(1,(today.getTime()-now)/(deadline-now)),0,r);
+ const budgetToday=window.durationMinutes===10080?weeklyDayBudget(r,now,deadline):clamp(r*Math.min(1,(today.getTime()-now)/(deadline-now)),0,r);
  if(r===0)return {state:'empty',remaining:r,deadline,conditional:false,eta:now,budgetToday:0,safeRate:0};
  const observed=Math.min(now,window.observedAt);const same=history.filter(x=>x.id===window.id&&Math.abs(x.resetAt-official)<=120000&&x.observedAt<observed&&x.observedAt>=observed-6*HOUR&&finite(x.used)).sort((a,b)=>a.observedAt-b.observedAt);
  // Any decrease in reported usage may mark a reset/correction; do not carry its old burn rate forward.
@@ -72,7 +76,10 @@ export function dailyPace(w, old, history, now, scenario, live) {
  if(sameDay&&sameCycle&&sameHorizon&&!correction&&finite(previous.targetReserve)&&
     previous.targetReserve>=0&&previous.targetReserve<=100&&finite(previous.anchorAt)&&previous.anchorAt>=dayStart&&
     previous.anchorAt<=w.observedAt&&finite(previous.anchorRemaining)&&previous.anchorRemaining>=previous.targetReserve&&
-    previous.anchorRemaining<=100)return previous;
+    previous.anchorRemaining<=100){
+  // Refresh the stored reserve using its existing real anchor (also migrates older hourly plans).
+  return {...previous,targetReserve:weeklyDayReserve(previous.anchorRemaining,previous.anchorAt,previous.horizon,now)};
+ }
  // Re-plan from current balance if a previously usable announcement was
  // cancelled/late. Otherwise, prefer the first real observation of this day.
  const samples=correction||previous&&!sameHorizon?[]:history.filter(x=>x.id===w.id&&
@@ -83,7 +90,7 @@ export function dailyPace(w, old, history, now, scenario, live) {
  const observed=samples[begin];
  const anchorAt=observed?.observedAt??w.observedAt;
  const anchorRemaining=observed?100-observed.used:w.remaining;
- const targetReserve=early?0:clamp(anchorRemaining*Math.max(0,horizon-dayEnd)/(horizon-anchorAt),0,anchorRemaining);
+ const targetReserve=weeklyDayReserve(anchorRemaining,anchorAt,horizon,now);
  return {dayStart,dayEnd,resetAt:w.resetAt,horizon,early:!!early,anchorAt,anchorRemaining,targetReserve};
 }
 export function providerPlan(windows,history,now){return windows.map(w=>({...w,plan:forecast(w,history,now)}));}
