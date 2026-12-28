@@ -24,9 +24,10 @@ export function parseAntigravity(obj,at=Date.now()){
 }
 export function parseUsageStatus(raw,now=Date.now()){
  if(raw?.schema_version!==1)return {};const out={};const map={"claude-code":"claude",codex:"codex",antigravity:"antigravity"};
+ const generated=epochMs(raw.generated_at);
  for(const [key,id] of Object.entries(map)){const a=raw.agents?.[key];if(!a?.available)continue;const at=epochMs(a.updated_at);if(!at||at>now+60000)continue;const windows=[];
   const groups=id==='antigravity'&&Array.isArray(a.groups)?a.groups.map(g=>({...g,group:g.name??g.label??g.id??'group'})):[a];
-  for(const g of groups)for(const [k,minutes,label] of [['five_hour',300,'5h'],['seven_day',10080,'7d']]){const w=g[k];const wid=id==='claude'?`claude:${k}`:id==='codex'?`codex:${minutes}`:`antigravity:${g.group}:${label}`;const q=windowOf({id:wid,label,used:w?.used_percent,reset:w?.resets_at,duration:minutes,at});if(q&&q.resetAt>now)windows.push({...q,...(g.group?{group:g.group}:{})});}
+  for(const g of groups)for(const [k,minutes,label] of [['five_hour',300,'5h'],['seven_day',10080,'7d']]){const w=g[k];const wid=id==='claude'?`claude:${k}`:id==='codex'?`codex:${minutes}`:`antigravity:${g.group}:${label}`;const reset=w?.resets_at??(generated&&typeof w?.resets_in_seconds==='number'&&Number.isFinite(w.resets_in_seconds)&&w.resets_in_seconds>=0?generated+w.resets_in_seconds*1000:null);const q=windowOf({id:wid,label,used:w?.used_percent,reset,duration:minutes,at});if(q&&q.resetAt>now)windows.push({...q,...(g.group?{group:g.group}:{})});}
   if(windows.length||(id==='antigravity'&&Array.isArray(a.groups)))out[id]={id,name:id==='claude'?'Claude Code':id==='codex'?'Codex':'Antigravity',status:!windows.length?'unavailable':now-at>15*60000?'stale':'live',windows,source:'local snapshot',...(id==='antigravity'?{observedAt:at}:{})};
  }return out;
 }
