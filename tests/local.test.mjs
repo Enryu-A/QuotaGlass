@@ -70,7 +70,7 @@ test('a refill seconds before its deadline is an ordinary one', () => {
   const now = Date.now();
   const events = (durationMinutes, resetAt) => detectEvents({
     now, announcements: {},
-    providers: [{id: 'claude', status: 'live', windows: [{id: 'q', durationMinutes, remaining: 100, resetAt: now + durationMinutes * 60000}]}],
+    providers: [{id: 'claude', status: 'live', windows: [{id: 'q', durationMinutes, remaining: 100, observedAt: now, resetAt: now + durationMinutes * 60000}]}],
     baseline: {claude: {windows: {q: {remaining: 0, resetAt}}}},
   }).events.map(e => e.kind);
   assert.deepEqual(events(300, now + 30000), []);

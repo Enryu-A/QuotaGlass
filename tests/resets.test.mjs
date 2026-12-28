@@ -107,3 +107,78 @@ test('the reset pages are asked once for refreshes that follow each other, and a
   assert.equal((await readAnnouncements(second.announcements, second.announcedAt, now + 300000)).announcedAt, now + 300000);
   assert.equal(asked.length, 6);
 });
+
+test('reset notices require a fresh individual window even when provider is marked live', () => {
+ const minute=60000, id='claude:seven_day';
+ const sample=(remaining,observedAt,extra={})=>({...w(id,10080,remaining,50),observedAt,...extra});
+ const read=(previous,reported,at)=>detectEvents({...previous,providers:[provider('claude',reported)],announcements:{},now:at});
+ // Windows permits 15–30-minute-old Claude desktop snapshots at provider level.
+ // An older or up-to-60s-future window can therefore be present in a live provider.
+ for(const [label,time] of [['20m old',now-20*minute],['freshness boundary',now-15*minute],['future',now+minute]]){
+  let state=read({},[sample(20,now-23*minute)],now-23*minute);
+  for(const delay of [0,1000,2000]){
+   state=read(state,[sample(95,time)],now+delay);
+   assert.deepEqual(state.events,[],label);
+   assert.equal(state.baseline.claude.windows[id].remaining,20,label);
+  }
+  // A genuinely fresh replacement after the stale/cross-clock interruption
+  // still reports the account change exactly once and advances the baseline.
+  state=read(state,[sample(95,now+3000)],now+3000);
+  assert.deepEqual(state.events.map(e=>e.kind),['early'],label);
+  assert.equal(state.events[0].from,20);
+  assert.equal(state.events[0].to,95);
+  assert.equal(state.baseline.claude.windows[id].remaining,95);
+  state=read(state,[sample(95,now+3000)],now+4000);
+  assert.deepEqual(state.events.map(e=>e.kind),['early']);
+ }
+ // Different source timestamps may coexist. A stale weekly rise must not
+ // overshadow an independently fresh short-window rise or block all notices.
+ const short=(remaining,observedAt)=>({...sample(remaining,observedAt),id:'claude:five_hour',durationMinutes:300});
+ let state=read({},[sample(20,now-23*minute),short(10,now-23*minute)],now-23*minute);
+ state=read(state,[sample(95,now-20*minute),short(60,now)],now);
+ assert.deepEqual(state.events.map(e=>[e.kind,e.durationMinutes,e.from,e.to]),[['early',300,10,60]]);
+ assert.equal(state.baseline.claude.windows[id].remaining,20);
+ // The last millisecond inside the window is still fresh.
+ state=read(state,[sample(95,now-15*minute+1),short(60,now)],now);
+ assert.deepEqual(state.events.map(e=>e.durationMinutes),[300,10080]);
+});
+
+test('credit state waits for a fresh account reading without losing reset attribution', () => {
+ const minute=60000, id='codex:10080';
+ const sample=(remaining,observedAt,extra={})=>({...w(id,10080,remaining,50),observedAt,...extra});
+ const account=(windows,count)=>provider('codex',windows,{banked:{availableCount:count}});
+ const other=provider('claude',[{...w('claude:seven_day',10080,60,50),observedAt:now}]);
+ const read=(previous,providers,at)=>detectEvents({...previous,providers,announcements:{},now:at});
+ let state=read({},[account([sample(20,now-minute)],2)],now-minute);
+ // The source selector accepts up to 60s of clock skew; credit counts have
+ // no separate observation time, so an all-future batch cannot consume the
+ // earlier card baseline or the later refill would be mislabelled "early".
+ state=read(state,[account([sample(95,now+1)],1),other],now);
+ assert.deepEqual(state.events,[]);
+ assert.equal(state.baseline.codex.cards,2);
+ state=read(state,[account([sample(95,now+1)],1)],now+1);
+ assert.deepEqual(state.events.map(e=>e.kind),['card']);
+ assert.equal(state.baseline.codex.cards,1);
+ state=read(state,[account([sample(95,now+1)],1)],now+2);
+ assert.deepEqual(state.events.map(e=>e.kind),['card']);
+ // Credit additions also need a current reading; a fresh different provider
+ // is insufficient. A later independently fresh count-only change is valid.
+ state=read(state,[account([sample(95,now-20*minute)],2),other],now+3);
+ assert.deepEqual(state.events.map(e=>e.kind),['card']);
+ assert.equal(state.baseline.codex.cards,1);
+ state=read(state,[account([sample(95,now+4)],2)],now+4);
+ assert.deepEqual(state.events.map(e=>e.kind),['card','card-added']);
+ assert.equal(state.baseline.codex.cards,2);
+ state=read(state,[account([sample(95,now+4)],2)],now+5);
+ assert.deepEqual(state.events.map(e=>e.kind),['card','card-added']);
+ // A separate fresh count decrease, without a quota rise, updates silently.
+ state=read(state,[account([sample(94,now+6)],1)],now+6);
+ assert.deepEqual(state.events.map(e=>e.kind),['card','card-added']);
+ assert.equal(state.baseline.codex.cards,1);
+ // The count belongs to this provider's selected batch, not any other
+ // provider, and a mixed batch still has a fresh observation of the account.
+ const short={...sample(90,now+7),id:'codex:300',durationMinutes:300};
+ state=read(state,[account([sample(94,now-20*minute),short],2)],now+7);
+ assert.deepEqual(state.events.map(e=>e.kind),['card','card-added','card-added']);
+ assert.equal(state.baseline.codex.cards,2);
+});

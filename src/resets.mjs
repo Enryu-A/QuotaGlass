@@ -157,14 +157,20 @@ export function detectEvents({ providers, announcements, baseline, events = [], 
       if (!before || before.resetAt<=now || (w.resetAt>before.resetAt+120000 && w.remaining>=before.remaining+5)) return 0;
       return before.risk ?? (before.remaining===0?3:before.remaining<=15?2:0);
     };
-    const count = live && p.banked ? p.banked.availableCount : null;
+    // Credits share the selected account reading's timestamp. Do not consume
+    // their baseline before any window in that reading is fresh; otherwise
+    // a later confirmed refill loses its credit attribution.
+    const count = live && p.banked && p.windows.some(w=>freshQuota(w,now)) ? p.banked.availableCount : null;
 
     // Deadlines are rounded, and a reading may fall just before one.
     const onTime = before => before.resetAt <= now + 60000;
     const risen = live && old
       ? p.windows.filter(w => {
           const before = old.windows[w.id];
-          if (!before || w.remaining - before.remaining < 5) return false;
+          // Use the same freshness rule as the stored baseline. Otherwise a
+          // live provider's stale/future window can announce the same reset
+          // every refresh without ever advancing that baseline.
+          if (!before || !freshQuota(w,now) || w.remaining - before.remaining < 5) return false;
           // A short window coming back on time is routine.
           return !onTime(before) || (w.durationMinutes ?? 0) > 1440;
         })

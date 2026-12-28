@@ -313,21 +313,21 @@ mod tests {
     #[test]
     fn a_reading_without_a_reset_time() {
         let now = 1_798_170_000_000.0;
-        let week = |used, reset: Option<f64>| {
-            let q = Quota::new("claude:seven_day".into(), "7d", Some(used), Some(reset.unwrap_or(now + 168.0 * HOUR)), Some(10080), now).unwrap();
+        let week = |used, reset: Option<f64>, at| {
+            let q = Quota::new("claude:seven_day".into(), "7d", Some(used), Some(reset.unwrap_or(at + 168.0 * HOUR)), Some(10080), at).unwrap();
             Readings { providers: vec![provider("claude", "live", vec![Quota { reset_unknown: reset.is_none(), ..q }])], feeds: Feeds::new() }
         };
         let known = |s: &State| s.providers[0].windows[0].known_reset();
-        let first = assemble(week(42.0, None), None, &[], now);
+        let first = assemble(week(42.0, None, now), None, &[], now);
         assert_eq!((known(&first), first.providers[0].windows[0].budget()), (None, None));
         let text = serde_json::to_string(&first).unwrap();
-        let later = assemble(week(1.0, None), serde_json::from_str(&text).ok(), &[], now + HOUR);
+        let later = assemble(week(1.0, None, now + HOUR), serde_json::from_str(&text).ok(), &[], now + HOUR);
         assert_eq!(later.events.iter().map(|e| e.kind.as_str()).collect::<Vec<_>>(), ["natural"]);
 
         // Once it was read, it stays, until the quota is back early.
-        let read = assemble(week(42.0, Some(now + 60.0 * HOUR)), None, &[], now);
-        let next = assemble(week(43.0, None), Some(read), &[], now + HOUR);
+        let read = assemble(week(42.0, Some(now + 60.0 * HOUR), now), None, &[], now);
+        let next = assemble(week(43.0, None, now + HOUR), Some(read), &[], now + HOUR);
         assert_eq!(known(&next), Some(now + 60.0 * HOUR));
-        assert_eq!(known(&assemble(week(1.0, None), Some(next), &[], now + 2.0 * HOUR)), None);
+        assert_eq!(known(&assemble(week(1.0, None, now + 2.0 * HOUR), Some(next), &[], now + 2.0 * HOUR)), None);
     }
 }

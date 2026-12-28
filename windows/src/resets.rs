@@ -286,7 +286,10 @@ pub fn detect_events(
         let none_planned = promise == Some(&None);
         let scheduled = promise.and_then(|s| s.as_ref()).map(|s| s.at);
         let live = p.status == "live";
-        let count = p.banked.as_ref().filter(|_| live).map(|b| b.count);
+        // Credits share the selected account reading's timestamp. Do not consume
+        // their baseline before any of its windows is fresh, or a later
+        // confirmed refill would lose its credit attribution.
+        let count = p.banked.as_ref().filter(|_| live && p.windows.iter().any(|w| fresh(w,now))).map(|b| b.count);
         let last_risk = |w: &Quota| -> u8 {
             let Some(before) = old.and_then(|b| b.windows.get(&w.id)) else { return 0 };
             if before.reset_at<=now || (w.reset_at>before.reset_at+120000.0 && w.remaining>=before.remaining+5.0) { return 0; }
@@ -311,7 +314,10 @@ pub fn detect_events(
                     || w.reset_unknown && (announced.is_none() || w.minutes() <= 1440)
             };
             let risen = longest(p.windows.iter().filter(|w| {
-                live && old.windows.get(&w.id).is_some_and(|before| {
+                // Use the same freshness rule as the stored baseline. A live
+                // Claude desktop provider may still contain a 15–30m-old
+                // reading, which must not report the same reset every refresh.
+                live && fresh(w,now) && old.windows.get(&w.id).is_some_and(|before| {
                     // A short window coming back on time is routine.
                     w.remaining - before.remaining >= 5.0 && (!on_time(w) || w.minutes() > 1440)
                 })
