@@ -19,18 +19,18 @@ use windows_sys::Win32::UI::WindowsAndMessaging::*;
 const CLASS: *const u16 = w!("QuotaGlassMenu");
 const TITLE: *const u16 = w!("QuotaGlass context menu");
 const RADIUS: f64 = 18.0;
-const SHADOW: f64 = 20.0;
-const PADDING: f64 = 9.0;
-const ROW: f64 = 32.0;
-const GAP: f64 = 7.0;
+const SHADOW: f64 = 24.0;
+const PADDING: f64 = 10.0;
+const ROW: f64 = 30.0;
+const GAP: f64 = 5.0;
 const HEADER: f64 = 36.0;
-const WIDTH: f64 = 248.0;
+const WIDTH: f64 = 236.0;
 
 const TEXT: [f64; 3] = [0.91, 0.94, 0.97];
 const SECONDARY: [f64; 3] = [0.68, 0.73, 0.80];
 const DISABLED: [f64; 3] = [0.52, 0.57, 0.64];
-const MARK: [f64; 3] = [0.62, 0.80, 0.94];
-const HOVER: [f64; 3] = [0.17, 0.20, 0.25];
+const MARK: [f64; 3] = [0.72, 0.84, 0.96];
+const HOVER: [f64; 3] = [0.205, 0.237, 0.289];
 
 thread_local! {
     static ACTIVE: Cell<bool> = const { Cell::new(false) };
@@ -278,7 +278,7 @@ impl Frost {
 
 /// Real per-pixel rounded opacity and soft shadow, using the same continuous
 /// outline and premultiplied BGRA composition as the quota card. The sample is
-/// deliberately desaturated and mixed in modestly, so white windows stay dark.
+/// deliberately softened and mixed in modestly, so white windows stay dark.
 fn surface(p: Placement, frost: Option<&Frost>) -> Canvas {
     let (w, h) = p.size();
     let mut canvas = Canvas::new(w, h);
@@ -293,9 +293,9 @@ fn surface(p: Placement, frost: Option<&Frost>) -> Canvas {
             let (inside, normal) = outline.at(x, y);
             let cover = (inside * p.scale + 0.5).clamp(0.0, 1.0);
             if cover < 1.0 {
-                let distance = outline.at(x, y - 4.0).0;
-                let soft = (1.0 + distance / 17.0).clamp(0.0, 1.0);
-                let shadow = 0.31 * soft * soft * (1.0 - cover);
+                let distance = outline.at(x, y - 5.0).0;
+                let soft = (1.0 + distance / 21.0).clamp(0.0, 1.0);
+                let shadow = 0.22 * soft * soft * (1.0 - cover);
                 if shadow > 0.0 { canvas.blend(col, row, [0.012, 0.016, 0.024], shadow); }
             }
             if cover <= 0.0 { continue }
@@ -304,13 +304,13 @@ fn surface(p: Placement, frost: Option<&Frost>) -> Canvas {
                          (top - f.origin.1) as f64 / p.scale + y + margin / p.scale)
             })).unwrap_or([0.16, 0.18, 0.22]);
             let grey = local[0] * 0.30 + local[1] * 0.59 + local[2] * 0.11;
-            let base = [0.105 - 0.026 * down, 0.121 - 0.025 * down, 0.157 - 0.031 * down];
-            let body = std::array::from_fn(|i| base[i] * 0.90 + (grey + (local[i] - grey) * 0.24) * 0.10);
+            let base = [0.10 - 0.025 * down, 0.125 - 0.030 * down, 0.185 - 0.047 * down];
+            let body = std::array::from_fn(|i| base[i] * (1.0 - 0.17) + (grey + (local[i] - grey) * 0.44) * 0.17);
             canvas.blend(col, row, body, cover);
             // Single physical-pixel soft rim. Top-left catches modest light,
             // bottom-right is quieter; no molded bevel or thick bright outline.
             let facing = (-normal.0 * 0.45 - normal.1 * 0.75).clamp(-1.0, 1.0);
-            let rim = (0.12 + 0.09 * facing) * (1.1 - (inside * p.scale - 0.45).abs()).clamp(0.0, 1.0) * cover;
+            let rim = (0.13 + 0.09 * facing) * (1.0 - (inside * p.scale - 0.45).abs()).clamp(0.0, 1.0) * cover;
             canvas.blend(col, row, [0.79, 0.85, 0.93], rim);
         }
     }
@@ -322,7 +322,14 @@ struct Typography {
     masks: HashMap<(String, bool, i32), Mask>,
 }
 impl Typography {
-    fn new() -> Self { Self { fonts: Fonts::menu(), masks: HashMap::new() } }
+    fn new(pages: &[Page]) -> Self {
+        // Select only installed faces with the glyphs this real command tree
+        // needs. Gather them once per popup, not on hover or each text draw.
+        let labels = pages.iter().flat_map(|page| {
+            std::iter::once(page.title.as_str()).chain(page.items.iter().flat_map(|item| [item.label.as_str(), item.shortcut.as_str()]))
+        });
+        Self { fonts: Fonts::menu(labels), masks: HashMap::new() }
+    }
     fn mask(&mut self, text: &str, strong: bool, pixels: f64) -> &Mask {
         let eighths = (pixels * 8.0).round() as i32;
         self.masks.entry((text.to_owned(), strong, eighths)).or_insert_with(|| {
@@ -363,7 +370,7 @@ fn line(canvas: &mut Canvas, p: Placement, a: (f64, f64), b: (f64, f64), weight:
 fn path(canvas: &mut Canvas, p: Placement, center: (f64, f64), points: &[(f64, f64)], color: [f64; 3]) {
     for s in points.windows(2) {
         let abs = |(x, y)| (center.0 + x, center.1 + y);
-        line(canvas, p, abs(s[0]), abs(s[1]), 1.45, color, 1.0);
+        line(canvas, p, abs(s[0]), abs(s[1]), 1.35, color, 1.0);
     }
 }
 
@@ -438,8 +445,8 @@ fn paint(nav: &Navigation, p: Placement, typeface: &mut Typography, hovered: Hit
         let y = PADDING + HEADER / 2.0 - 1.0;
         if hovered == Hit::Back { rounded(&mut canvas, p, (PADDING, PADDING, p.width - PADDING, PADDING + HEADER - 3.0), 8.0, HOVER); }
         path(&mut canvas, p, (25.0, y), &[(2.5, -4.5), (-2.0, 0.0), (2.5, 4.5)], SECONDARY);
-        typeface.text(&mut canvas, &page.title, true, 14.5 * p.scale, at(42.0, y), false, (p.width - 58.0) * p.scale, TEXT);
-        line(&mut canvas, p, (16.0, PADDING + HEADER - 1.0), (p.width - 16.0, PADDING + HEADER - 1.0), 1.0, TEXT, 0.11);
+        typeface.text(&mut canvas, &page.title, true, 15.5 * p.scale, at(44.0, y), false, (p.width - 58.0) * p.scale, TEXT);
+        line(&mut canvas, p, (16.0, PADDING + HEADER - 1.0), (p.width - 16.0, PADDING + HEADER - 1.0), 1.0, TEXT, 0.10);
     }
     for (i, top, bottom) in page.shown(nav.cursor().scroll, page.room(p.height)) {
         let item = &page.items[i];
@@ -448,7 +455,7 @@ fn paint(nav: &Navigation, p: Placement, typeface: &mut Typography, hovered: Hit
             // Whitespace conveys most groups. Keep only the last root separator,
             // and option-page dividers very quiet rather than a fence of rules.
             if !root || i + 2 == page.items.len() {
-                line(&mut canvas, p, (17.0, y), (p.width - 17.0, y), 1.0, TEXT, 0.09);
+                line(&mut canvas, p, (17.0, y), (p.width - 17.0, y), 1.0, TEXT, 0.075);
             }
             continue;
         }
@@ -458,13 +465,13 @@ fn paint(nav: &Navigation, p: Placement, typeface: &mut Typography, hovered: Hit
         }
         let color = if item.enabled { TEXT } else { DISABLED };
         let icon = if item.enabled { SECONDARY } else { DISABLED };
-        if root { root_icon(&mut canvas, p, item, (26.0, y), icon); }
+        if root { root_icon(&mut canvas, p, item, (25.0, y), icon); }
         let x = if root { 44.0 } else { 19.0 };
         let reserved = if item.shortcut.is_empty() { 35.0 } else { 65.0 };
         typeface.text(&mut canvas, &item.label, false, 15.0 * p.scale, at(x, y), false,
             (p.width - reserved - x).max(12.0) * p.scale, color);
         if !item.shortcut.is_empty() {
-            typeface.text(&mut canvas, &item.shortcut, false, 12.5 * p.scale, at(p.width - 19.0, y), true, 40.0 * p.scale, icon);
+            typeface.text(&mut canvas, &item.shortcut, false, 13.0 * p.scale, at(p.width - 19.0, y), true, 40.0 * p.scale, icon);
         } else if item.child.is_some() {
             path(&mut canvas, p, (p.width - 24.0, y), &[(-2.0, -4.0), (2.5, 0.0), (-2.0, 4.0)], icon);
         } else if item.checked {
@@ -563,8 +570,15 @@ unsafe fn custom(menu: HMENU, owner: HWND, anchor: POINT) -> Option<u32> {
     let mut nav = Navigation::new(pages);
     let mut placement = positions.page(nav.current());
     let mut base = surface(placement, Some(&frost));
-    let mut typeface = Typography::new();
-    if typeface.mask("额度 QuotaGlass", false, 15.0 * placement.scale).width == 0 { return None }
+    let mut typeface = Typography::new(&nav.pages);
+    // Verify each font role separately, so a valid Latin half cannot hide a
+    // failed CJK or title face. The native menu remains usable if any role is
+    // unavailable; successful masks/handles are cached for this session.
+    for (sample, strong, pixels) in [("额度", false, 15.0), ("QuotaGlass", false, 15.0),
+        ("外观", true, 15.5), ("Claude", true, 15.5), ("F5", false, 13.0)]
+    {
+        if typeface.mask(sample, strong, pixels * placement.scale).width == 0 { return None }
+    }
     let mut hovered = Hit::Outside;
     let mut last_pointer = cursor_position();
     let mut pressed = None;

@@ -96,3 +96,23 @@ The desktop acceptance script checks the visible same-window page transition,
 root/child placement, actual composed neutral pixels, mouse and keyboard paths,
 outside-click cancellation, immediate cancellation with no further mouse input,
 and the same persisted layout/font/background commands.
+
+## v0.6.19: compact, readable glass after eight cumulative iterations
+
+Eight successive native GDI painter comparisons used the same synthetic dark,
+light and colorful backgrounds, command tree, and current/hovered rows. The
+seventh refinement was retained: the eighth's further reduction in secondary
+contrast hurt clarity. Preserve its 236-point menu width, 30-point row height,
+5-point group gaps, stronger 15.5-point child title and quieter rim/shadow.
+A more visible neutral highlight and cool check distinguish current choice
+without making the menu compete with the quota rings.
+
+Use Noto Sans SC Regular for CJK when it is actually installed and supports
+the menu's glyphs. Segoe UI Variable Text remains the Latin face. If the
+selected CJK family is unavailable or incomplete, try DengXian and YaHei UI
+locally. If no verified face can draw a required script or weight, the unchanged system menu is the fallback rather than displaying a substituted family. GDI verifies the actual selected family and
+the deduplicated glyph set from the command tree when creating each cached
+font, not by enumerating all installed fonts. No font files, new dependencies,
+lab parameters or painter test entry points are shipped. The quota card's font
+selection and the menu's commands, accessibility fallback and input behavior
+remain intact.

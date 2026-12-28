@@ -312,11 +312,11 @@ $menu = MenuFrames | Where-Object Class -eq 'QuotaGlassMenu' | Select-Object -Fi
 if ($menu) {
     # Actual mouse path: layout is the third row after the first small gap,
     # back header on the same layered HWND, outside click dismisses.
-    MenuClick $menu 58 116
+    MenuClick $menu 58 114
     $submenu = MenuFrames | Where-Object Class -eq 'QuotaGlassMenu' | Select-Object -First 1
     Same 'mouse enters layout on same menu window' $submenu.Window $menu.Window
     Picture 'menu, mouse entered layout'
-    MenuClick $submenu 27 47
+    MenuClick $submenu 27 51
     Point 177 600; Press; Release; Start-Sleep 1
     Same 'outside click dismisses menu without executing' @(MenuFrames).Count 0
     Expect 'outside click preserves layout' 'ring' $usual
