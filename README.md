@@ -5,7 +5,7 @@
 <p align="center">Codex · Claude Code · Antigravity · Gemini（Windows）</p>
 
 <p align="center">
-  <a href="https://github.com/Jay1023CN/QuotaGlass/releases/download/v0.6.17/QuotaGlass-Windows-x64.exe"><img src="docs/readme/download-windows.png" width="160" alt="下载 Windows x64"></a>
+  <a href="https://github.com/Jay1023CN/QuotaGlass/releases/download/v0.6.18/QuotaGlass-Windows-x64.exe"><img src="docs/readme/download-windows.png" width="160" alt="下载 Windows x64"></a>
   &nbsp;
   <a href="https://github.com/Jay1023CN/QuotaGlass/releases/download/v0.6.16/QuotaGlass-macOS-arm64.zip"><img src="docs/readme/download-macos.png" width="160" alt="下载 macOS arm64"></a>
 </p>
@@ -26,12 +26,12 @@
 
 ## 下载安装
 
-选择对应平台的安装包。当前 Windows 版本为 v0.6.17，macOS 版本为 v0.6.16，各平台独立更新，Gemini 独立表盘和个人主题仅限 Windows。
+选择对应平台的安装包。当前 Windows 版本为 v0.6.18，macOS 版本为 v0.6.16，各平台独立更新，Gemini 独立表盘和个人主题仅限 Windows。
 
 | | 文件 | 需要 |
 |---|---|---|
 | **Mac** | [v0.6.16 · ZIP](https://github.com/Jay1023CN/QuotaGlass/releases/download/v0.6.16/QuotaGlass-macOS-arm64.zip) | Apple 芯片，macOS 14 以上，[Node.js](https://nodejs.org/) 20 以上 |
-| **Windows** | [v0.6.17 · EXE](https://github.com/Jay1023CN/QuotaGlass/releases/download/v0.6.17/QuotaGlass-Windows-x64.exe) | Windows 10 或 11，64 位 |
+| **Windows** | [v0.6.18 · EXE](https://github.com/Jay1023CN/QuotaGlass/releases/download/v0.6.18/QuotaGlass-Windows-x64.exe) | Windows 10 或 11，64 位 |
 
 **Mac 第一次打开：** 解压后把 QuotaGlass 拖进“应用程序”，双击打开。应用没有经过苹果公证，系统会拦一次：到“系统设置 → 隐私与安全性”，点“仍要打开”。
 
