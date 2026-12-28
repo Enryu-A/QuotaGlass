@@ -36,9 +36,26 @@ export function forecast(window,history,now=Date.now()){
  if(official<=now)return {state:'awaiting-reset',remaining:r,deadline:official,eta:null,budgetToday:null};
  // Only the provider-returned reset and current balance may determine the budget.
  const deadline=official, until=(deadline-now)/HOUR;
+ if(window.durationMinutes===10080&&window.resetUnknown&&r>0)return {state:'measuring',remaining:r,deadline,conditional:false,eta:null,budgetToday:null};
  const today=new Date(now);today.setHours(24,0,0,0);
  const budgetToday=window.durationMinutes===10080?weeklyDayBudget(r,now,deadline):clamp(r*Math.min(1,(today.getTime()-now)/(deadline-now)),0,r);
  if(r===0)return {state:'empty',remaining:r,deadline,conditional:false,eta:now,budgetToday:0,safeRate:0};
+ if(window.durationMinutes===10080){
+  // Weekly percentage is the provider's actual cumulative consumption for this
+  // cycle, not a short burst or an assumed midnight balance. An elapsed partial
+  // quota day is one spending day; project future days as their actual duration.
+  const observed=window.observedAt, elapsed=(observed-(official-7*DAY))/DAY;
+  const measuring={state:'measuring',remaining:r,deadline,conditional:false,eta:null,budgetToday,safeRate:r/until};
+  if(window.resetUnknown||!finite(observed)||observed>now||now-observed>=15*60000||
+     !finite(elapsed)||elapsed<0||elapsed>=7||!finite(r)||r<0||r>100||
+     !finite(window.used)||window.used<0||window.used>100||Math.abs(window.used+r-100)>1e-6)return measuring;
+  const dailyRate=window.used/Math.max(1,Math.ceil(elapsed));
+  const projectedRemainingAtReset=r-dailyRate*(official-observed)/DAY;
+  const eta=projectedRemainingAtReset<0?observed+r/dailyRate*DAY:null;
+  return {...measuring,state:projectedRemainingAtReset<0?'depleting':'lasts-to-reset',
+    eta,rate:dailyRate/24,dailyRate,projectedRemainingAtReset,
+    confidence:elapsed>=1?'medium':'low'};
+ }
  const observed=Math.min(now,window.observedAt);const same=history.filter(x=>x.id===window.id&&Math.abs(x.resetAt-official)<=120000&&x.observedAt<observed&&x.observedAt>=observed-6*HOUR&&finite(x.used)).sort((a,b)=>a.observedAt-b.observedAt);
  // Any decrease in reported usage may mark a reset/correction; do not carry its old burn rate forward.
  let start=0;for(let i=1;i<same.length;i++)if(same[i-1].used>same[i].used)start=i;

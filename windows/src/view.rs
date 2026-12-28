@@ -137,6 +137,7 @@ impl Reading {
         // A window about to run out matters more than one that is merely lower.
         let running_out = live
             .iter()
+            .filter(|w| w.minutes()!=10080 || weekly_projection(p,w,now).is_some_and(|v|v<0.0))
             .filter_map(|w| Some((w.runs_out_at()?, *w)))
             .min_by(|a, b| a.0.total_cmp(&b.0));
         let lowest = live.iter().copied().min_by(|a, b| a.remaining.total_cmp(&b.remaining));
@@ -188,13 +189,24 @@ impl Reading {
             }
         } else {
             let main = if groups.len() > 1 { None } else { live.last() };
-            if let Some((at, w)) = running_out.filter(|(_, w)| w.remaining > 0.0) {
-                lines.push(note("预计用完", countdown(at, now)));
-                if let Some(rate) = recent_rate(w, now) {
-                    lines.push(note("近况用速", format!("约 {rate:.2}%/h")));
+            if let Some((w,projection)) = main.and_then(|w|weekly_projection(p,w,now).map(|v|(*w,v))) {
+                if projection<0.0 {
+                    lines.push(note("重置前预计缺口", format!("约 {:.1} 个百分点",-projection)));
+                } else {
+                    lines.push(note("预计重置余量",percent(projection)));
                 }
-            } else if running_out.is_none() && main.and_then(|w| w.plan.as_ref()).is_some_and(|p| p.state == "lasts-to-reset") {
-                lines.push(note("照现在的速度", "够用到重置"));
+                if let Some(rate)=w.plan.as_ref().and_then(|p|p.daily_rate) {
+                    lines.push(note("周期日均消耗",format!("约 {rate:.1}%/天")));
+                }
+            }
+            let short=live.iter().filter(|w|w.minutes()!=10080)
+                .filter_map(|w|Some((w.runs_out_at()?,*w)))
+                .min_by(|a,b|a.0.total_cmp(&b.0));
+            if let Some((at,w))=short.filter(|(_,w)|w.remaining>0.0) {
+                lines.push(note(if main.is_some_and(|w|w.minutes()==10080) {"短窗预计用完"} else {"预计用完"},countdown(at,now)));
+                if let Some(rate)=recent_rate(w,now) { lines.push(note("近况用速",format!("约 {rate:.2}%/h"))); }
+            } else if main.is_some_and(|w|w.minutes()!=10080&&w.plan.as_ref().is_some_and(|p|p.state=="lasts-to-reset")) {
+                lines.push(note("照现在的速度","够用到重置"));
             }
             if let Some((w,pace))=main.and_then(|w|active_pace(p,w,now).filter(|p|!p.early).map(|pace|(*w,pace))) {
                 lines.push(note("日末保留（基线后）",percent(pace.target_reserve)));
@@ -314,11 +326,13 @@ pub fn compact_reset_clock(at:f64,now:f64)->String {
     }
     roughly(at,now)
 }
-fn compact_elapsed(eta:f64,now:f64)->String {
-    let m=((eta-now)/MINUTE).ceil().max(1.);
-    if m<60.{return format!("{m}分");}let h=(m/60.).round();
-    if h<48.{return format!("{h}h");}
-    format!("{}天",(m/1440.).round())
+/// Positive reserve (or negative shortage) at the confirmed weekly reset.
+pub fn weekly_projection(p:&Provider,w:&Quota,now:f64)->Option<f64> {
+    if p.status!="live" || w.minutes()!=10080 || !crate::advice::fresh(w,now) || w.reset_unknown {return None;}
+    let plan=w.plan.as_ref()?;
+    let rate=plan.daily_rate.filter(|v| (0.0..=100.0).contains(v))?;
+    let projected=plan.projected_remaining_at_reset?;
+    (plan.deadline==w.reset_at && rate.is_finite() && projected.is_finite() && projected >= -700.0 && projected<=w.remaining).then_some(projected)
 }
 pub fn planning_caption(p: &Provider, w: &Quota, now: f64) -> String {
     let fallback = || w.known_reset().map(|t| roughly(t, now)).unwrap_or_default();
@@ -330,13 +344,8 @@ pub fn planning_caption(p: &Provider, w: &Quota, now: f64) -> String {
     let pressure=pace.is_some_and(|p|w.remaining<p.target_reserve-0.5);
     let available=pace.map_or(budget,|p|(w.remaining-p.target_reserve).max(0.));
     let safe=if pressure{"超计划".into()}else{percent(available)};
-    if let Some(eta) = w.runs_out_at().filter(|t| *t > now) {
-        if w.plan.as_ref().and_then(|p| p.confidence.as_deref()) == Some("medium") {
-            return format!("{safe}·{}尽", compact_elapsed(eta,now));
-        }
-    }
-    if w.plan.as_ref().is_some_and(|p|p.state=="lasts-to-reset"&&p.confidence.as_deref()==Some("medium")) {
-        return format!("{safe}·够到期");
+    if let Some(projected)=weekly_projection(p,w,now) {
+        return if projected<0.0 {format!("{safe}·到期缺")} else {format!("{safe}·到期余{}",percent(projected))};
     }
     if pressure{"超计划".into()}else{format!("今日{safe}")}
 }
@@ -439,6 +448,7 @@ pub fn event_title(e: &Event, now: f64) -> String {
         "scheduled" => format!("{name} 预计 {}重置", countdown(e.reset_at.unwrap_or(now), now)),
         "schedule-missed" => "预告的重置还没到账".into(),
         "schedule-cancelled" => "重置预告取消了".into(),
+        "depleting" if e.duration_minutes==Some(10080) => format!("{name} 周额预计不足"),
         "depleting" => format!("{name} 预计提前用完"),
         "low" => format!("{name} 只剩 {}", percent(e.left.unwrap_or(0.0))),
         "empty" => format!("{name} {}额度用完了", e.duration_minutes.map(duration_name).unwrap_or_default()),
@@ -467,7 +477,9 @@ pub fn event_line(e: &Event, now: f64) -> String {
         "scheduled" => format!("{name} 预计 {}重置", time(e.reset_at)),
         "schedule-missed" => format!("{name} 预告的重置还没到"),
         "schedule-cancelled" => format!("{name} 的重置预告取消了"),
+        "depleting" if e.duration_minutes==Some(10080) => format!("{name} 周额按日均预计不足"),
         "depleting" => format!("{name} 预计提前用完，约 {}", time(e.runs_out_at)),
+        "low" if e.duration_minutes==Some(10080) => format!("{name} 只剩 {}",percent(e.left.unwrap_or(0.0))),
         "low" => match e.runs_out_at {
             Some(t) => format!("{name} 只剩 {}，约 {}用完", percent(e.left.unwrap_or(0.0)), countdown(t, now)),
             None if e.reset_at.is_none() => format!("{name} 只剩 {}", percent(e.left.unwrap_or(0.0))),

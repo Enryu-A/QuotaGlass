@@ -62,7 +62,7 @@ fn global_defers_only_forecast_only_hazard() {
     post["scope"]=json!("global");
     let s=schedule(&post,now).unwrap();
     p.announcement_scenario=announcement_scenario(&p,Some(&s),None,now);
-    p.windows[0].plan=Some(Plan {state:"depleting".into(), deadline:reset, eta:Some(at+HOUR), confidence:Some("medium".into()),budget_today:Some(1.0)});
+    p.windows[0].plan=Some(Plan {state:"depleting".into(), deadline:reset, eta:Some(at+HOUR), confidence:Some("medium".into()),budget_today:Some(1.0),daily_rate:Some(30.),projected_remaining_at_reset:Some(-10.)});
     assert_eq!(planning_risk(&p,&p.windows[0],now),0);
     let mut q=p.windows[0].clone();
     q.plan.as_mut().unwrap().eta=Some(at-1000.);
@@ -97,7 +97,7 @@ fn queued_forecast_must_respect_current_global_scenario_but_low_and_empty_do_not
     post["scope"]=json!("global");
     let s=schedule(&post,now).unwrap();
     p.announcement_scenario=announcement_scenario(&p,Some(&s),None,now);
-    p.windows[0].plan=Some(Plan {state:"depleting".into(),deadline:reset,eta:Some(at+HOUR),confidence:Some("medium".into()),budget_today:Some(1.)});
+    p.windows[0].plan=Some(Plan {state:"depleting".into(),deadline:reset,eta:Some(at+HOUR),confidence:Some("medium".into()),budget_today:Some(1.),daily_rate:Some(30.),projected_remaining_at_reset:Some(-10.)});
     let mut e=Event{kind:"depleting".into(),provider:"codex".into(),at:now,duration_minutes:Some(10080),
         window_id:Some("weekly".into()), window_reset_at:Some(reset),..Default::default()};
     assert!(current_notice(&e,&[p.clone()],now).is_none());

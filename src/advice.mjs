@@ -7,6 +7,7 @@ export function freshQuota(w, now) {
 export function depleting(w, now, trustedOnly=true) {
  const p=w?.plan;
  return !w?.resetUnknown && p?.state==='depleting' && (!trustedOnly || p.confidence==='medium') &&
+   (w.durationMinutes!==10080 || Number.isFinite(p.dailyRate)&&p.dailyRate>=0&&p.dailyRate<=100&&Number.isFinite(p.projectedRemainingAtReset)&&p.projectedRemainingAtReset>=-700&&p.projectedRemainingAtReset<0) &&
    p.conditional!==true && p.deadline===w.resetAt && Number.isFinite(p.eta) && p.eta>w.observedAt && (!trustedOnly || p.eta>now) && p.eta<w.resetAt;
 }
 // Absolute observations take precedence: forecast, low, then empty; do not infer a refill.

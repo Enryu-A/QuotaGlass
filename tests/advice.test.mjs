@@ -27,7 +27,7 @@ test('freshness applies per window, stale or expired candidates are excluded and
  assert.equal(pick([source,alt({observedAt:now-14*min})],now+min),null);
 });
 test('only trusted forecast can trigger advice, alternative forecast that already depletes is avoided',()=>{
- const plan={state:'depleting',confidence:'medium',eta:now+2*min,deadline:now+10080*min};
+ const plan={state:'depleting',confidence:'medium',dailyRate:30,projectedRemainingAtReset:-10,eta:now+2*min,deadline:now+10080*min};
  const alt=p('claude',[w(90)]), source=(more)=>p('codex',[w(60,{plan:{...plan,...more}})]);
  assert.equal(pick([source({}),alt]),'claude');
  assert.equal(strategyAdvice([source({}),alt],now)[0].suggestion.validUntil,plan.eta);
@@ -44,7 +44,7 @@ test('only the next material risk escalation is said once despite jitter, stale 
    return state.events.map(e=>e.kind);
  };
  assert.deepEqual(read(30),[]);
- const plan={state:'depleting',confidence:'medium',eta:now+3*min,deadline:now+10080*min};
+ const plan={state:'depleting',confidence:'medium',dailyRate:30,projectedRemainingAtReset:-10,eta:now+3*min,deadline:now+10080*min};
  assert.deepEqual(read(29,now+1,{plan}),['depleting']);
  assert.deepEqual(read(16,now+2),['depleting']);
  assert.deepEqual(read(15,now+3),['depleting','low']);

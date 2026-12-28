@@ -19,7 +19,7 @@
 **Stop switching between apps to check your limits.** QuotaGlass is a quiet desktop widget for remaining allowance, reset countdowns and estimated daily usage planning, rather than a token or cost dashboard. The in-app interface is Chinese.
 
 - **At a glance:** one ring for a weekly-only plan, two for independent weekly and five-hour windows.
-- **Plan ahead:** open a dial for reset time, estimated depletion and suggested daily allowance. An estimate is not a provider guarantee.
+- **Plan ahead:** estimate weekly balance at reset from actual cycle-average daily consumption; open a dial for the daily rate, allowance, and short-window forecast. An estimate is not a provider guarantee.
 - **At home on your desktop:** move, resize, customize and auto-update on macOS and Windows. Windows is a standalone EXE, with no Node.js or .NET runtime needed.
 
 [Download & install](#download--install) · [In action](#in-action) · [Sources](#where-the-numbers-come-from) · [Privacy](#privacy) · [Development](#development)

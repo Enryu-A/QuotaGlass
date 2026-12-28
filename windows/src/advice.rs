@@ -9,6 +9,8 @@ pub fn fresh(w: &Quota, now: f64) -> bool {
 pub fn depleting(w: &Quota, now: f64, trusted_only: bool) -> bool {
     !w.reset_unknown && w.plan.as_ref().is_some_and(|p|
         p.state == "depleting" && (!trusted_only || p.confidence.as_deref() == Some("medium")) &&
+        (w.minutes()!=10080 || p.daily_rate.is_some_and(|v|(0.0..=100.0).contains(&v)) &&
+            p.projected_remaining_at_reset.is_some_and(|v|(-700.0..0.0).contains(&v))) &&
         p.deadline == w.reset_at && p.eta.is_some_and(|eta| eta > w.observed_at && (!trusted_only || eta > now) && eta < w.reset_at))
 }
 
@@ -99,7 +101,7 @@ mod tests {
     #[test]
     fn trusted_predictions_require_current_cycle_and_are_not_cost() {
         let mut w=window(65.0);
-        w.plan=Some(Plan { state:"depleting".into(),deadline:w.reset_at,eta:Some(NOW+1800000.0),confidence:Some("low".into()),budget_today:None });
+        w.plan=Some(Plan { state:"depleting".into(),deadline:w.reset_at,eta:Some(NOW+1800000.0),confidence:Some("low".into()),budget_today:None,daily_rate:Some(30.),projected_remaining_at_reset:Some(-10.) });
         assert_eq!(risk(&w,NOW),0);
         w.plan.as_mut().unwrap().confidence=Some("medium".into());
         assert_eq!(risk(&w,NOW),1);

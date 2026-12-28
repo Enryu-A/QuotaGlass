@@ -13,6 +13,12 @@ pub struct Plan {
     pub budget_today: Option<f64>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub confidence: Option<String>,
+    /// Used percentage points per elapsed quota spending day, weekly only.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub daily_rate: Option<f64>,
+    /// Signed remaining percentage at the confirmed reset; negative means deficit.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub projected_remaining_at_reset: Option<f64>,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -167,7 +173,7 @@ pub fn epoch_ms(value: &Value) -> Option<f64> {
 }
 
 fn plan(state: &str, deadline: f64, eta: Option<f64>, budget: Option<f64>) -> Plan {
-    Plan { state: state.into(), deadline, eta, budget_today: budget, confidence: None }
+    Plan { state: state.into(), deadline, eta, budget_today: budget, ..Default::default() }
 }
 
 /// Only the account's own balance and reset time decide the budget. Announcements and credits never do.
@@ -185,6 +191,27 @@ pub fn forecast(window: &Quota, history: &[Quota], now: f64) -> Plan {
         return plan("empty", deadline, Some(now), Some(0.0));
     }
 
+    if window.duration_minutes == Some(10080) {
+        // Actual cycle-total use, never a short recent burst or invented midnight balance.
+        // Count the elapsed partial quota day as a spending day; use actual future time.
+        let observed = window.observed_at;
+        let elapsed = (observed - (deadline - 7.0*DAY))/DAY;
+        if !observed.is_finite() || observed > now || now-observed >= 15.0*MINUTE ||
+           !elapsed.is_finite() || !(0.0..7.0).contains(&elapsed) ||
+           !(0.0..=100.0).contains(&left) || !(0.0..=100.0).contains(&window.used) ||
+           (window.used+left-100.0).abs() > 1e-6 {
+            return plan("measuring", deadline, None, Some(budget));
+        }
+        let daily_rate = window.used / elapsed.ceil().max(1.0);
+        let projected = left-daily_rate*(deadline-observed)/DAY;
+        let eta = (projected<0.0).then(|| observed+left/daily_rate*DAY);
+        return Plan {
+            daily_rate: Some(daily_rate),
+            projected_remaining_at_reset: Some(projected),
+            confidence: Some(if elapsed>=1.0 {"medium"} else {"low"}.into()),
+            ..plan(if projected<0.0 {"depleting"} else {"lasts-to-reset"}, deadline, eta, Some(budget))
+        };
+    }
     let observed = now.min(window.observed_at);
     let mut points: Vec<&Quota> = history
         .iter()

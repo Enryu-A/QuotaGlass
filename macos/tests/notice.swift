@@ -18,7 +18,7 @@ import Foundation
                 "resetAt": reset ?? cycle, "observedAt": now, "durationMinutes": 10080]
             if hasPlan {
                 window["plan"] = ["state": "depleting", "eta": now+1800000, "deadline": reset ?? cycle,
-                                  "budgetToday": 1, "confidence": "medium"] as [String: Any]
+                                  "budgetToday": 1, "confidence": "medium", "dailyRate": 30, "projectedRemainingAtReset": -10] as [String: Any]
             }
             var provider: [String: Any] = ["id": "codex", "name": "Codex", "status": "live", "windows": [window]]
             if let global {
@@ -121,6 +121,27 @@ import Foundation
         precondition(activePace(provider,window:earlyWindow,now:now)?.targetReserve == 0)
         precondition(activePace(provider,window:earlyWindow,now:now+600001)==nil)
         precondition(activePace(provider,window:short,now:now)==nil)
+        // A healthy weekly projection uses its actual daily average, not recent burn ETA.
+        let weeklyReset=now+160*3600000
+        func weekly(_ projected:Double?,_ rate:Double=2,_ status:String="live") throws -> Provider {
+            var model:[String:Any]=["state": "lasts-to-reset", "deadline":weeklyReset,
+                                    "budgetToday":14, "confidence":"low", "dailyRate":rate]
+            if let projected { model["projectedRemainingAtReset"]=projected }
+            let window:[String:Any]=["id":"weekly","label":"7d","remaining":98,
+                "resetAt":weeklyReset,"observedAt":now,"durationMinutes":10080,"plan":model]
+            return try decoder.decode(Provider.self,from:JSONSerialization.data(withJSONObject:[
+                "id":"codex","name":"Codex","status":status,"windows":[window]]))
+        }
+        let healthy=try weekly(98.0-2.0*160.0/24.0)
+        precondition(planningCaption(healthy,window:healthy.windows[0],now:now).contains("到期余85%"))
+        precondition(Reading(healthy,event:nil,now:now).notes.contains {
+            if case .note("预计重置余量","85%") = $0 { return true }; return false
+        })
+        let shortage=try weekly(-50,30)
+        precondition(planningCaption(shortage,window:shortage.windows[0],now:now).contains("到期缺"))
+        let oldWeekly=try weekly(nil)
+        precondition(!planningCaption(oldWeekly,window:oldWeekly.windows[0],now:now).contains("到期余"))
+        precondition(!planningCaption(healthy,window:healthy.windows[0],now:now+900000).contains("到期余"))
         print("Quota notice identity, local forecast text and daily reserve marker checks passed")
     }
 }

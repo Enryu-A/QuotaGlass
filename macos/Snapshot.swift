@@ -6,6 +6,8 @@ struct Plan: Decodable {
     let budgetToday: Double?
     var deadline: Double?
     var confidence: String?
+    var dailyRate: Double?
+    var projectedRemainingAtReset: Double?
 }
 
 struct DailyPace: Decodable {
@@ -142,7 +144,7 @@ struct QuotaEvent: Decodable, Identifiable {
         case "scheduled": return "\(name) 预计 \(countdown(resetAt ?? now, now: now))重置"
         case "schedule-missed": return "预告的重置还没到账"
         case "schedule-cancelled": return "重置预告取消了"
-        case "depleting": return "\(name) 预计提前用完"
+        case "depleting": return durationMinutes == 10080 ? "\(name) 周额预计不足" : "\(name) 预计提前用完"
         case "low": return "\(name) 只剩 \(percent(left ?? 0))"
         case "empty": return "\(name) \(durationMinutes.map(durationName) ?? "")额度用完了"
         case "card-expiring": return "\(name) 重置券快到期了"
@@ -180,9 +182,10 @@ struct QuotaEvent: Decodable, Identifiable {
         case "schedule-missed": return "\(name) 预告的重置还没到"
         case "schedule-cancelled": return "\(name) 的重置预告取消了"
         case "depleting":
-            return "\(name) 预计提前用完" + (runsOutAt.map { "，约 \(countdown($0, now: now))" } ?? "")
+            return durationMinutes == 10080 ? "\(name) 周额按日均预计不足" :
+                "\(name) 预计提前用完" + (runsOutAt.map { "，约 \(countdown($0, now: now))" } ?? "")
         case "low":
-            return "\(name) 只剩 \(percent(left ?? 0))" + (runsOutAt.map { "，约 \(countdown($0, now: now))用完" } ?? "")
+            return "\(name) 只剩 \(percent(left ?? 0))" + (durationMinutes == 10080 ? "" : (runsOutAt.map { "，约 \(countdown($0, now: now))用完" } ?? ""))
         case "empty":
             let length = durationMinutes.map(durationName) ?? "额度"
             return "\(name) \(length)用完了" + (resetAt.map { "，\(countdown($0, now: now))恢复" } ?? "")
@@ -218,6 +221,8 @@ struct Snapshot: Decodable {
             let plan = w.plan
             let eta = plan?.eta
             let trusted = plan?.state == "depleting" && plan?.confidence == "medium" &&
+                (w.durationMinutes != 10080 || (plan?.dailyRate.map { (0...100).contains($0) } == true &&
+                    plan?.projectedRemainingAtReset.map { $0 >= -700 && $0 < 0 } == true)) &&
                 plan?.deadline == w.resetAt && eta.map { $0 > now && $0 < w.resetAt } == true
             switch event.kind {
             case "low": guard w.remaining > 0 && w.remaining <= 15 else { return nil }
@@ -423,7 +428,9 @@ struct Reading: Identifiable {
         let live = provider.windows.filter { $0.resetAt > now }
             .sorted { ($0.durationMinutes ?? 0) < ($1.durationMinutes ?? 0) }
         // A window about to run out matters more than one that is merely lower.
-        let runningOut = live.filter { $0.runsOutAt != nil }.min { $0.runsOutAt! < $1.runsOutAt! }
+        let runningOut = live.filter { $0.runsOutAt != nil &&
+            ($0.durationMinutes != 10080 || weeklyProjection(provider, window: $0, now: now).map { $0 < 0 } == true)
+        }.min { $0.runsOutAt! < $1.runsOutAt! }
         headline = runningOut ?? live.min { $0.remaining < $1.remaining }
 
         let shortName = provider.id == "antigravity" ? "Anti" : name
@@ -475,12 +482,22 @@ struct Reading: Identifiable {
         if isStale {
             if !live.isEmpty { lines.append(.note("上次读到的数据，还没更新", "")) }
         } else {
-            if let runningOut, runningOut.remaining > 0 {
-                lines.append(.note("预计用完", countdown(runningOut.runsOutAt!, now: now)))
-                if let rate = recentRate(runningOut, now: now) {
+            if let w = budgetWindow, let projection = weeklyProjection(provider, window: w, now: now) {
+                lines.append(projection < 0
+                    ? .note("重置前预计缺口", String(format: "约 %.1f 个百分点", -projection))
+                    : .note("预计重置余量", percent(projection)))
+                if let rate = w.plan?.dailyRate {
+                    lines.append(.note("周期日均消耗", String(format: "约 %.1f%%/天", rate)))
+                }
+            }
+            // Keep the short-window forecast independent from the weekly day-rate projection.
+            if let short = live.filter({ $0.durationMinutes != 10080 && $0.runsOutAt != nil })
+                .min(by: { $0.runsOutAt! < $1.runsOutAt! }), short.remaining > 0 {
+                lines.append(.note(budgetWindow?.durationMinutes == 10080 ? "短窗预计用完" : "预计用完", countdown(short.runsOutAt!, now: now)))
+                if let rate = recentRate(short, now: now) {
                     lines.append(.note("近况用速", String(format: "约 %.2f%%/h", rate)))
                 }
-            } else if runningOut == nil, budgetWindow?.plan?.state == "lasts-to-reset" {
+            } else if budgetWindow?.durationMinutes != 10080, budgetWindow?.plan?.state == "lasts-to-reset" {
                 lines.append(.note("照现在的速度", "够用到重置"))
             }
             if let w = budgetWindow, let pace = activePace(provider, window: w, now: now), !pace.early {
@@ -581,12 +598,15 @@ func compactResetClock(_ at: Double, now: Double) -> String {
     }
     return shortCountdown(at,now:now)
 }
-func compactElapsed(_ eta:Double, now:Double) -> String {
-    let minutes=max(1,Int(((eta-now)/60000).rounded(.up)))
-    if minutes<60 {return "\(minutes)分"}
-    let hours=Int((Double(minutes)/60).rounded())
-    if hours<48 {return "\(hours)h"}
-    return "\(Int((Double(minutes)/1440).rounded()))天"
+/// Positive reserve (or signed shortage) at the confirmed weekly reset.
+func weeklyProjection(_ provider: Provider, window: Quota, now: Double) -> Double? {
+    guard provider.status == "live", window.durationMinutes == 10080, window.resetUnknown != true,
+          window.resetAt > now, let seen = window.observedAt, seen <= now, now-seen < 15*60000,
+          let plan = window.plan, plan.deadline == window.resetAt,
+          let rate = plan.dailyRate, rate.isFinite, (0...100).contains(rate),
+          let projected = plan.projectedRemainingAtReset, projected.isFinite,
+          (0...100).contains(window.remaining), projected >= -700, projected <= window.remaining else { return nil }
+    return projected
 }
 func planningCaption(_ provider: Provider, window: Quota, now: Double) -> String {
     let countdown = shortCountdown(window.resetAt, now: now)
@@ -600,11 +620,8 @@ func planningCaption(_ provider: Provider, window: Quota, now: Double) -> String
     let pressure=pace.map {window.remaining < $0.targetReserve-0.5} ?? false
     let available=pace.map {max(0,window.remaining-$0.targetReserve)} ?? budget
     let safe = pressure ? "超计划" : percent(available)
-    if let eta = window.runsOutAt, eta > now, window.plan?.confidence == "medium" {
-        return safe + "·" + compactElapsed(eta,now:now) + "尽"
-    }
-    if window.plan?.state == "lasts-to-reset", window.plan?.confidence == "medium" {
-        return safe + "·够到期"
+    if let projected = weeklyProjection(provider, window: window, now: now) {
+        return safe + (projected < 0 ? "·到期缺" : "·到期余" + percent(projected))
     }
     return pressure ? "超计划" : "今日" + safe
 }

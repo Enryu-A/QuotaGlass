@@ -56,7 +56,7 @@ test('explicit global can defer forecast-only risk; never low or empty, unknown 
  const {planningRisk}=await import('../src/advice.mjs');
  const {detectEvents}=await import('../src/resets.mjs');
  const s=parse({reset_type:'global',scope:'global'});
- const mock={...p.windows[0],plan:{state:'depleting',confidence:'medium',deadline:reset,eta:at+HOUR}};
+ const mock={...p.windows[0],plan:{state:'depleting',confidence:'medium',dailyRate:30,projectedRemainingAtReset:-10,deadline:reset,eta:at+HOUR}};
  const actual={...p,windows:[mock],announcementScenario:announcementScenario(p,s,null,now)};
  assert.equal(planningRisk(actual,mock,now),0);
  assert.equal(planningRisk({...actual,announcementScenario:{...actual.announcementScenario,global:false}},mock,now),1);

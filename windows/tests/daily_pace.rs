@@ -78,7 +78,7 @@ fn w(left:f64,t:f64,reset:f64)->Quota{
  assert!((later.remaining-migrated.target_reserve-(99./7.-4.)).abs()<1e-9);
  later.daily_pace=Some(migrated);
  let pr=provider("codex","live",vec![later]);
- assert_eq!(planning_caption(&pr,&pr.windows[0],at+HOUR),"今日10%");
+ assert!(planning_caption(&pr,&pr.windows[0],at+HOUR).starts_with("10%·到期余"));
 }
 #[test] fn final_24_hours_releases_the_fixed_daily_reserve() {
  let (_,start,_)=sample();
