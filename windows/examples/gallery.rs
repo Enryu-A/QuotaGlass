@@ -110,7 +110,7 @@ fn main() -> std::io::Result<()> {
         let detail = state.provider.as_ref().and_then(|id| readings.iter().position(|r| r.id == *id));
         let updated = updated_text(Some(&state), state.provider.as_deref().unwrap_or(""), now);
         if let Some(chosen) = &state.provider {
-            dials.iter().zip(&mut poses).filter(|(d, _)| d.provider != *chosen).for_each(|(_, p)| p.presence = 0.64);
+            dials.iter().zip(&mut poses).filter(|(d, _)| d.provider != *chosen).for_each(|(_, p)| p.presence = 0.86);
         }
         let below = detail.map_or(0.0, |i| detail_height(&readings[i], Layout::Ring.open_width(count))) + if state.failure.is_some() { FAILURE } else { 0.0 };
         let mood = theme_arg.map_or(mood, |t| t.mood);

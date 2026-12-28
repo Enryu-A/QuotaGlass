@@ -37,7 +37,7 @@ $reply = '{"rate_limits":{"five_hour":{"used_percentage":22,"resets_at":' + ($so
 'Claude Code shows: ' + ($reply | & $Program --claude-status | Out-String)
 
 # Windows Server switches animations off; most people have them on.
-Add-Type -Namespace Look -Name User -MemberDefinition '[DllImport("user32.dll")] public static extern bool SystemParametersInfo(uint a, uint b, IntPtr c, uint d); [DllImport("user32.dll")] public static extern bool SetCursorPos(int x, int y); [DllImport("user32.dll")] public static extern void mouse_event(uint f, uint x, uint y, uint d, IntPtr e); [DllImport("user32.dll")] public static extern void keybd_event(byte k, byte s, uint f, IntPtr e); [DllImport("user32.dll", CharSet = CharSet.Unicode)] public static extern IntPtr FindWindowEx(IntPtr p, IntPtr a, string c, string t); [DllImport("user32.dll", CharSet = CharSet.Unicode)] public static extern int GetWindowText(IntPtr w, System.Text.StringBuilder t, int n); [DllImport("user32.dll")] public static extern bool GetWindowRect(IntPtr w, int[] r); [DllImport("user32.dll")] public static extern int GetWindowLong(IntPtr w, int i); [DllImport("user32.dll", CharSet = CharSet.Unicode)] public static extern bool SystemParametersInfoW(uint a, uint b, string c, uint d);'
+Add-Type -Namespace Look -Name User -MemberDefinition '[DllImport("user32.dll")] public static extern bool SystemParametersInfo(uint a, uint b, IntPtr c, uint d); [DllImport("user32.dll")] public static extern bool SetCursorPos(int x, int y); [DllImport("user32.dll")] public static extern void mouse_event(uint f, uint x, uint y, uint d, IntPtr e); [DllImport("user32.dll")] public static extern void keybd_event(byte k, byte s, uint f, IntPtr e); [DllImport("user32.dll", CharSet = CharSet.Unicode)] public static extern IntPtr FindWindowEx(IntPtr p, IntPtr a, string c, string t); [DllImport("user32.dll", CharSet = CharSet.Unicode)] public static extern int GetWindowText(IntPtr w, System.Text.StringBuilder t, int n); [DllImport("user32.dll")] public static extern bool GetWindowRect(IntPtr w, int[] r); [DllImport("user32.dll")] public static extern int GetWindowLong(IntPtr w, int i); [DllImport("user32.dll")] public static extern bool IsWindowVisible(IntPtr w); [DllImport("user32.dll", CharSet = CharSet.Unicode)] public static extern bool SystemParametersInfoW(uint a, uint b, string c, uint d);'
 [void][Look.User]::SystemParametersInfo(0x1043, 0, [IntPtr]1, 3)
 
 function Stop($process) { Stop-Process $process; $process.WaitForExit() }
@@ -141,6 +141,20 @@ function Press { [Look.User]::mouse_event(2, 0, 0, 0, [IntPtr]::Zero); Start-Sle
 function Release { [Look.User]::mouse_event(4, 0, 0, 0, [IntPtr]::Zero) }
 function Drag($x1, $y1, $x2, $y2) { Point $x1 $y1; Press; 1..25 | ForEach-Object { Point ($x1 + ($x2 - $x1) * $_ / 25) ($y1 + ($y2 - $y1) * $_ / 25) } }
 function Key($code) { [Look.User]::keybd_event($code, 0, 0, [IntPtr]::Zero); Start-Sleep -Milliseconds 60; [Look.User]::keybd_event($code, 0, 2, [IntPtr]::Zero); Start-Sleep -Milliseconds 120 }
+# Native popup navigation; the system still decides placement and which submenu opens.
+function OpenMenu($x = 177, $y = 20) {
+    Point $x $y; [Look.User]::mouse_event(8, 0, 0, 0, [IntPtr]::Zero); [Look.User]::mouse_event(16, 0, 0, 0, [IntPtr]::Zero); Start-Sleep 1
+}
+function Down($n) { for ($i = 0; $i -lt $n; $i++) { Key 0x28 } }
+function EnterSubmenu { Key 0x27; Start-Sleep -Milliseconds 400 }
+function MenuFrames {
+    $next = [IntPtr]::Zero
+    while (($next = [Look.User]::FindWindowEx([IntPtr]::Zero, $next, '#32768', [NullString]::Value)) -ne [IntPtr]::Zero) {
+        if (![Look.User]::IsWindowVisible($next)) { continue }
+        $r = New-Object 'int[]' 4
+        if ([Look.User]::GetWindowRect($next, $r)) { [pscustomobject]@{ Left = $r[0]; Top = $r[1]; Right = $r[2]; Bottom = $r[3] } }
+    }
+}
 function ShowDesktop { [Look.User]::keybd_event(0x5B, 0, 0, [IntPtr]::Zero); Key 0x44; [Look.User]::keybd_event(0x5B, 0, 2, [IntPtr]::Zero); Start-Sleep 2 }
 function Click($x, $y) { Point $x $y; Press; Release; Start-Sleep 1 }
 function Settings($json) { Set-Content (Join-Path $env:QUOTAGLASS_DATA_DIR 'settings.json') $json }
@@ -182,6 +196,34 @@ Start-Sleep 4
 $c = Card; Same 'card in the upper right corner' "$($work.Right - $c.Right) $($c.Top - $work.Top) $($c.Right - $c.Left)" '16 16 524'
 ShowDesktop; Same 'above the shown desktop' (IsAbove) $true; Picture 'desktop colors'
 $corner = $c.Left, $c.Top
+# At the right screen edge Windows must keep both menu levels on screen.
+OpenMenu 511 20; Down 3; EnterSubmenu
+$menus = @(MenuFrames); $bounds = [System.Windows.Forms.Screen]::PrimaryScreen.Bounds
+Same 'menu and layout submenu opened at right screen edge' ($menus.Count -ge 2) $true
+foreach ($m in $menus) {
+    # Allow the native frame/shadow's outermost few pixels, not clipped rows.
+    Same 'popup bounds stay on the screen' ($m.Left -ge ($bounds.Left - 4) -and $m.Top -ge ($bounds.Top - 4) -and $m.Right -le ($bounds.Right + 4) -and $m.Bottom -le ($bounds.Bottom + 4)) $true
+}
+# Check the actual menu pixels rather than just a flag in the program. High contrast
+# deliberately uses the system theme, so do not assert custom colors in that mode.
+if (![System.Windows.Forms.SystemInformation]::HighContrast) {
+    $sample = 0; $navy = 0
+    foreach ($m in $menus) {
+        $bitmap = New-Object System.Drawing.Bitmap ($m.Right - $m.Left), ($m.Bottom - $m.Top)
+        $g = [System.Drawing.Graphics]::FromImage($bitmap)
+        $g.CopyFromScreen($m.Left, $m.Top, 0, 0, $bitmap.Size)
+        for ($y = 8; $y -lt $bitmap.Height - 8; $y += 7) {
+            for ($x = 8; $x -lt $bitmap.Width - 8; $x += 7) {
+                $sample++; $color = $bitmap.GetPixel($x, $y)
+                if ($color.R -eq 19 -and $color.G -eq 29 -and $color.B -eq 47) { $navy++ }
+            }
+        }
+        $g.Dispose(); $bitmap.Dispose()
+    }
+    Same 'custom menu navy covers real menu surface' ($sample -gt 0 -and ($navy / $sample) -gt 0.45) $true
+}
+Picture 'menu at screen edge'
+Key 0x25; Key 0x1B; Start-Sleep 1; Same 'menu left and escape closes without selecting' @(MenuFrames).Count 0
 Click 262 82; Picture 'desktop colors, detail'
 $d = Card; Same 'the dials stay where they are' "$($d.Left) $($d.Top)" "$($c.Left) $($c.Top)"
 Memory $p 'card with detail'
@@ -193,23 +235,29 @@ foreach ($paper in $white, $dark, $grey) {
 Wallpaper $bright
 $other = Start-Process charmap -PassThru; Start-Sleep 4; Same 'below a program' (IsAbove) $false; Picture 'behind a program'
 
-# Carried, it is above every program and follows the hand exactly. An outline shows where it lands, and once there it is below again.
+# Carried, it is above every program and follows the hand exactly. Only matching edge guides show; once there it is below again.
 $c = Card; $corner = $c.Left, $c.Top
 function Landed($step, $wanted) { Start-Sleep 1; $c = Card; Same $step "$($c.Left - $work.Left) $($c.Top - $work.Top) $($work.Right - $c.Right) $($work.Bottom - $c.Bottom)" $wanted; $script:corner = $c.Left, $c.Top }
 function Mark { @(Frames | Where-Object Title -eq 'QuotaGlass landing').Count }
 $right = $work.Right - $work.Left - 524 - 16; $low = $work.Bottom - $work.Top - ($c.Bottom - $c.Top) - 16
 Drag 177 20 (177 - 300) 170; Start-Sleep -Milliseconds 100; $d = Card
-Same 'in the hand' "$($d.Left - $c.Left) $($d.Top - $c.Top), above $(IsAbove), outlines $(Mark)" '-300 150, above True, outlines 0'
+Same 'in the hand' "$($d.Left - $c.Left) $($d.Top - $c.Top), above $(IsAbove), guides $(Mark)" '-300 150, above True, guides 0'
 Picture 'carried over a program'
 1..25 | ForEach-Object { Point (-123 + (300 - 11) * $_ / 25) (170 + ($low - 16 - 150 - 13) * $_ / 25) }; Start-Sleep -Milliseconds 300
-$d = Card; Same 'not caught before it is let go' "$($d.Left - $work.Left) $($d.Top - $work.Top), outlines $(Mark)" "$($right - 11) $($low - 13), outlines 1"
+$d = Card; Same 'not caught before it is let go' "$($d.Left - $work.Left) $($d.Top - $work.Top), guides $(Mark)" "$($right - 11) $($low - 13), guides 1"
 # The line runs 2 to 5 points outside the place, here on its right.
 function Brightness($x, $y) { $dot = New-Object System.Drawing.Bitmap 1, 1; [System.Drawing.Graphics]::FromImage($dot).CopyFromScreen([int]$x, [int]$y, 0, 0, $dot.Size); $p = $dot.GetPixel(0, 0); [int]$p.R + $p.G + $p.B }
 $x = $work.Left + $right + 524 + 3; $y = $work.Top + $low + 100
-Same 'the outline shows' ((Brightness $x $y) -gt (Brightness ($x + 6) $y) + 60) $true; Picture 'before landing'
-Release; Landed 'landed' "$right $low 16 16"; Same 'below again' "$(IsAbove), outlines $(Mark)" 'False, outlines 0'; Picture 'landed'
+Same 'the right guide shows' ((Brightness $x $y) -gt (Brightness ($x + 6) $y) + 60) $true; Picture 'before landing'
+Release; Landed 'landed' "$right $low 16 16"; Same 'below again' "$(IsAbove), guides $(Mark)" 'False, guides 0'; Picture 'landed'
+# One edge only. Ctrl must remove the guide without dragging the pointer again.
+Drag 177 20 (177 - 11) (20 - 150); Start-Sleep -Milliseconds 300; Same 'one edge guide' (Mark) 1; Picture 'single edge guide'
+[Look.User]::keybd_event(0x11, 0, 0, [IntPtr]::Zero); Start-Sleep -Milliseconds 300; Same 'stationary Ctrl removes the guide' (Mark) 0
+[Look.User]::keybd_event(0x11, 0, 2, [IntPtr]::Zero); Start-Sleep -Milliseconds 300; Same 'stationary Ctrl release restores the guide' (Mark) 1
+Release; Landed 'single edge alignment does not change the other axis' "$right $($low - 150) 16 166"
+Drag 177 20 177 170; Release; Landed 'back to corner' "$right $low 16 16"
 Drag 177 20 (177 - 200) (20 - 150); Release; Landed 'put down in the open' "$($right - 200) $($low - 150) 216 166"
-[Look.User]::keybd_event(0x11, 0, 0, [IntPtr]::Zero); Drag 346 145 (346 + 206) (145 + 156); Same 'no outline with the control key' (Mark) 0; Release; Landed 'left where it was put' "$($right + 6) $($low + 6) 10 10"; [Look.User]::keybd_event(0x11, 0, 2, [IntPtr]::Zero)
+[Look.User]::keybd_event(0x11, 0, 0, [IntPtr]::Zero); Drag 346 145 (346 + 206) (145 + 156); Same 'no guide with the control key' (Mark) 0; Release; Landed 'left where it was put' "$($right + 6) $($low + 6) 10 10"; [Look.User]::keybd_event(0x11, 0, 2, [IntPtr]::Zero)
 Drag 177 20 (177 + 200) 20; Release; Landed 'back from beyond the edge' "$right $low 16 16"
 Drag 177 20 100 -100; Key 0x1B; Release; Landed 'back where it came from' "$right $low 16 16"
 Stop $other; Stop $p
@@ -235,16 +283,30 @@ Click 262 ((Height) - 7); Expect 'second dot' 'gauge' $usual
 Click 246 ((Height) - 7); Expect 'first dot' 'ring' $usual
 Drag 262 82 25 85; Picture 'before escape'; Key 0x1B; Start-Sleep 1; Picture 'after escape'; Release; Expect 'escape while dragging a dial' 'ring' $usual
 $h = Height; Drag 180 ($h - 3) 180 ($h - 47); Key 0x1B; Start-Sleep 1; Release; Expect 'escape while pulling the edge' 'ring' $usual
-Point 177 20; [Look.User]::mouse_event(8, 0, 0, 0, [IntPtr]::Zero); [Look.User]::mouse_event(16, 0, 0, 0, [IntPtr]::Zero); Start-Sleep 1; Picture 'menu'
-1..5 | ForEach-Object { Key 0x28 }; Key 0x0D; Start-Sleep 1; Expect 'menu, one large' 'hero' $usual
-# Down first selects Refresh. Background is entry 14, with five colors before the switch.
+# Top-level layout is a single submenu. Left returns and Escape leaves the arrangement untouched.
+OpenMenu; Picture 'menu'
+Down 3; EnterSubmenu; Down 2; Picture 'menu, layouts'; Key 0x25; Key 0x1B
+Same 'menus close without selecting' @(MenuFrames).Count 0; Expect 'layout escape preserves selection' 'ring' $usual
+OpenMenu; Down 3; EnterSubmenu; Down 2; Key 0x0D; Start-Sleep 1; Expect 'menu, one large' 'hero' $usual
+# Fourth root item is Appearance. Background is the third choice inside it.
 function Background([ValidateSet('blue', 'purple', 'follow')] $choice) {
-    Point 177 20; [Look.User]::mouse_event(8, 0, 0, 0, [IntPtr]::Zero); [Look.User]::mouse_event(16, 0, 0, 0, [IntPtr]::Zero); Start-Sleep 1
-    1..14 | ForEach-Object { Key 0x28 }; Key 0x27; Start-Sleep -Milliseconds 400
-    $down = @{ blue = 0; purple = 1; follow = 5 }[$choice]
-    for ($i = 0; $i -lt $down; $i++) { Key 0x28 }
+    OpenMenu; Down 4; EnterSubmenu; Down 2; EnterSubmenu
+    Down (@{ blue = 0; purple = 1; follow = 5 }[$choice])
     Picture "menu, background $choice"; Key 0x0D; Start-Sleep 1
 }
+# Font options live together, not as separate top-level rows. Verify selection and reset.
+function FontSize($index) {
+    OpenMenu; Down 4; EnterSubmenu; Down 4; EnterSubmenu; EnterSubmenu
+    Down $index; Key 0x0D; Start-Sleep 1
+}
+FontSize 3; Same 'menu, font size through Appearance > Font' (Saved).textStyle.size 3
+FontSize 2; Same 'menu, normal font size restored' (Saved).textStyle.size 2
+function FontColor($index) {
+    OpenMenu; Down 4; EnterSubmenu; Down 4; EnterSubmenu; Down 1; EnterSubmenu
+    Down $index; Key 0x0D; Start-Sleep 1
+}
+FontColor 1; Same 'menu, font color through Appearance > Font' (Saved).textStyle.color 1
+FontColor 0; Same 'menu, default font color restored' (Saved).textStyle.color 0
 Background purple; Same 'menu, purple' (Saved).background 'warm'
 Background blue; Same 'menu, blue' (Saved).background 'blue'
 Background follow; Same 'menu, change when opened' (Saved).backgroundFollows 'True'

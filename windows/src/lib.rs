@@ -5,6 +5,7 @@ mod codex;
 pub mod advice;
 pub mod cache;
 pub mod charms;
+pub mod docking;
 pub mod festival;
 pub mod layout;
 pub mod motion;
@@ -19,6 +20,8 @@ pub mod capsule;
 pub mod app;
 #[cfg(windows)]
 pub mod landing;
+#[cfg(windows)]
+mod menu;
 #[cfg(windows)]
 pub mod letter;
 #[cfg(windows)]

@@ -473,7 +473,7 @@ impl App {
         self.update_readings();
         match &mut self.pinned {
             // Opening may have turned it to grow the other way.
-            Some(p) if p.is_open() && !p.is_held() => {
+            Some(p) if p.is_open() && !p.is_held() && !p.is_carried() => {
                 p.fit_on(&system::screen_at(corner(p.frame())), self.settings.zoom(), &content!(self));
             }
             _ => self.place_pinned(),
@@ -1075,10 +1075,10 @@ impl App {
         let Some(p) = [&mut self.popup, &mut self.pinned].into_iter().flatten().find(|p| p.is_held()) else { return };
         // The button may come up before Windows has told of the last bit of the way.
         let at = message_point();
-        p.drag_to(at, &system::screen_at(at), &content);
+        p.drag_to(at, &system::screen_at(at), self.settings.zoom(), &content);
         let zoom = p.zoom();
+        let is_stretched = p.is_stretching() && zoom != content.zoom_on(&system::screen_at(corner(p.frame())), self.settings.zoom());
         let clicked = p.release(&content);
-        let is_stretched = zoom != content.zoom_on(&system::screen_at(corner(p.frame())), self.settings.zoom());
         let window = p.window;
         if let Some(clicked) = clicked {
             self.toggle(window, clicked);
@@ -1099,7 +1099,8 @@ impl App {
     /// The card is where it was put: keep it on its screen, remember it, and look at what is behind it there.
     fn settle_pinned(&mut self) {
         let Some(p) = &mut self.pinned else { return };
-        let screen = system::screen_at(corner(p.frame()));
+        let screen = p.take_landing_screen().map(|name| system::screen_named(&name))
+            .unwrap_or_else(|| system::screen_at(corner(p.frame())));
         p.fit_on(&screen, self.settings.zoom(), &content!(self));
         self.settings.place = Some(Place::of(p.anchor, &screen));
         self.look_behind_pinned();
@@ -1217,7 +1218,7 @@ impl App {
             let mut at = POINT::default();
             unsafe { GetCursorPos(&mut at) };
             let was_carried = p.is_carried();
-            p.drag_to(at, &system::screen_at(at), &content!(self));
+            p.drag_to(at, &system::screen_at(at), self.settings.zoom(), &content!(self));
             if p.is_carried() && !was_carried {
                 self.layer_pinned();
             }
@@ -1278,6 +1279,7 @@ impl App {
             }
             VK_F5 => self.refresh(true),
             VK_APPS => return After::Menu(window),
+            VK_F10 if unsafe { GetKeyState(VK_SHIFT as i32) } < 0 => return After::Menu(window),
             VK_LEFT | VK_RIGHT | VK_TAB => {
                 let back = key == VK_LEFT || (key == VK_TAB && unsafe { GetKeyState(VK_SHIFT as i32) } < 0);
                 let content = content!(self);
@@ -1622,110 +1624,125 @@ fn show_menu(owner: HWND) {
     };
     unsafe {
         let menu = CreatePopupMenu();
-        let add = |id: usize, text: &str, on: bool, enabled: bool| {
+        let add = |parent: HMENU, id: usize, text: &str, on: bool, enabled: bool| {
             let flags = MF_STRING | if on { MF_CHECKED } else { 0 } | if enabled { 0 } else { MF_GRAYED };
-            AppendMenuW(menu, flags, id, wide(text).as_ptr());
+            AppendMenuW(parent, flags, id, wide(text).as_ptr());
         };
-        let line = || AppendMenuW(menu, MF_SEPARATOR, 0, null());
-        add(1, "刷新额度\tF5", false, !busy);
-        if let Some(version) = found {
-            add(17, &format!("立即更新到 {version}"), false, true);
-        } else {
-            add(14, "立即更新", false, !still);
-        }
-        line();
-        for (i, (each, name)) in LAYOUTS.into_iter().enumerate() {
-            add(10 + i, name, each == layout, each != Layout::Hero || count > 1);
-        }
-        line();
-        add(13, "显示还没连接的", show_all, true);
-        let choices = |parent: HMENU, name: &str, first: usize, names: &[&str], chosen: Option<usize>| {
+        let line = |parent| AppendMenuW(parent, MF_SEPARATOR, 0, null());
+        let group = |parent: HMENU, name: &str, enabled: bool| {
             let part = CreatePopupMenu();
-            for (i, name) in names.iter().enumerate() {
-                AppendMenuW(part, MF_STRING | if chosen == Some(i) { MF_CHECKED } else { 0 }, first + i, wide(name).as_ptr());
-            }
-            // It goes away together with the menu.
-            AppendMenuW(parent, MF_POPUP, part as usize, wide(name).as_ptr());
+            AppendMenuW(parent, MF_POPUP | if enabled { 0 } else { MF_GRAYED }, part as usize, wide(name).as_ptr());
             part
         };
+        let choices = |parent: HMENU, name: &str, first: usize, names: &[&str], chosen: Option<usize>| {
+            let part = group(parent, name, true);
+            for (i, name) in names.iter().enumerate() {
+                add(part, first + i, name, chosen == Some(i), true);
+            }
+            part
+        };
+
+        // The first two commands are the glance-and-go actions. Everything else is grouped
+        // by intent, not by how many settings the card happens to support.
+        add(menu, 1, "刷新额度	F5", false, !busy);
+        if let Some(version) = found {
+            add(menu, 17, &format!("立即更新到 {version}"), false, true);
+        } else {
+            add(menu, 14, "立即更新", false, !still);
+        }
+        line(menu);
+
+        let layouts = group(menu, "布局", true);
+        for (i, (each, name)) in LAYOUTS.into_iter().enumerate() {
+            add(layouts, 10 + i, name, each == layout, each != Layout::Hero || count > 1);
+        }
+
+        let appearance = group(menu, "外观", true);
+        choices(appearance, "组件大小", 20, &SIZES.map(|s| s.1), SIZES.iter().position(|s| (s.0 - zoom).abs() < 0.01));
+        let themes = choices(appearance, "配色方案", 80, &THEMES.map(|t| t.name), active_theme);
+        let slots = with_app(|app| {
+            let current = app.settings.appearance();
+            app.settings.personal_themes.each_ref().map(|slot| (slot.is_some(), slot.as_ref() == Some(&current)))
+        }).unwrap_or_default();
+        line(themes);
+        for (i, (used, selected)) in slots.iter().copied().enumerate() {
+            let name = format!("个人主题 {}{}", i + 1, if used { "" } else { "（空）" });
+            add(themes, 90 + i, &name, selected, used);
+        }
+        let save_menu = group(themes, "保存当前外观到", !still);
+        for (i, (used, selected)) in slots.iter().copied().enumerate() {
+            let name = format!("个人主题 {}{}", i + 1, if used { "" } else { "（空）" });
+            add(save_menu, 93 + i, &name, false, !selected);
+        }
+        let part = choices(appearance, "背景", 40, &MOODS.map(|m| m.1), MOODS.iter().position(|m| m.0 == mood));
+        line(part);
+        add(part, 49, "点开时换颜色", follows, mood.provider().is_some());
+        choices(appearance, "玻璃", 30, &GLASS, Some(glass));
+        let fonts = group(appearance, "字体", true);
+        choices(fonts, "字体大小", 50, &FONT_SIZES.map(|s| s.0), Some(text_style.size));
+        let font_menu = group(fonts, "字体颜色", true);
+        for (index, sep) in FONT_COLOR_MENU {
+            add(font_menu, 60 + index, FONT_COLORS[index].0, text_style.color == index, true);
+            if sep { line(font_menu); }
+        }
+        let colors = group(appearance, "轮盘颜色", !dials.is_empty());
+        for (index, (_, name, selected)) in dials.iter().enumerate() {
+            let ring_menu = group(colors, name, true);
+            let first = FIRST_COLOR + index * RING_COLORS.len();
+            for (ci, (label, _)) in RING_COLORS.iter().enumerate() {
+                add(ring_menu, first + ci, label, *selected == ci, true);
+                if ci == 0 || ci == 10 { line(ring_menu); }
+            }
+        }
+
+        let display = group(menu, "显示", true);
+        add(display, 2, "放在桌面上", pinned, !still);
+        add(display, 3, "保持在其他窗口前面", in_front, pinned);
+        line(display);
+        add(display, 18, "桌面只显示圆环和数字", rings_only, true);
+        add(display, 13, "显示还没连接的", show_all, true);
         let hidden = with_app(|app| {
             if crate::view::missing_dial(app.state.as_ref(), when::now()).is_some() { return None }
             PROVIDERS.iter().position(|id| *id == app.settings.hidden_when_full())
         }).flatten();
         if let Some(i) = hidden {
-            choices(menu, "四家同时连接时隐藏", FIRST_HIDDEN as usize, &PROVIDERS.map(crate::view::short_name), Some(i));
+            choices(display, "四家同时连接时隐藏", FIRST_HIDDEN as usize, &PROVIDERS.map(crate::view::short_name), Some(i));
         }
-        let themes = choices(menu, "配色方案", 80, &THEMES.map(|t| t.name), active_theme);
-        let slots = with_app(|app| {
-            let current = app.settings.appearance();
-            app.settings.personal_themes.each_ref().map(|slot| (slot.is_some(), slot.as_ref() == Some(&current)))
-        }).unwrap_or_default();
-        AppendMenuW(themes, MF_SEPARATOR, 0, null());
-        let save_menu = CreatePopupMenu();
-        for (i, (used, selected)) in slots.iter().copied().enumerate() {
-            let name = format!("个人主题 {}{}", i + 1, if used { "" } else { "（空）" });
-            let flags = if selected { MF_CHECKED } else if used { 0 } else { MF_GRAYED };
-            AppendMenuW(themes, MF_STRING | flags, 90 + i, wide(&name).as_ptr());
-            AppendMenuW(save_menu, MF_STRING | if selected { MF_GRAYED } else { 0 }, 93 + i, wide(&name).as_ptr());
-        }
-        AppendMenuW(themes, MF_POPUP | if still { MF_GRAYED } else { 0 }, save_menu as usize, wide("保存当前外观到").as_ptr());
-        choices(menu, "组件大小", 20, &SIZES.map(|s| s.1), SIZES.iter().position(|s| (s.0 - zoom).abs() < 0.01));
-        choices(menu, "字体大小", 50, &FONT_SIZES.map(|s| s.0), Some(text_style.size));
-        let font_menu = CreatePopupMenu();
-        for (index, sep) in FONT_COLOR_MENU {
-            let flags = MF_STRING | if text_style.color == index { MF_CHECKED } else { 0 };
-            AppendMenuW(font_menu, flags, 60 + index, wide(FONT_COLORS[index].0).as_ptr());
-            if sep {
-                AppendMenuW(font_menu, MF_SEPARATOR, 0, null());
-            }
-        }
-        AppendMenuW(menu, MF_POPUP, font_menu as usize, wide("字体颜色").as_ptr());
-        let colors = CreatePopupMenu();
-        for (index, (_, name, selected)) in dials.iter().enumerate() {
-            let ring_menu = CreatePopupMenu();
-            let first = FIRST_COLOR + index * RING_COLORS.len();
-            for (ci, (label, _)) in RING_COLORS.iter().enumerate() {
-                let flags = MF_STRING | if *selected == ci { MF_CHECKED } else { 0 };
-                AppendMenuW(ring_menu, flags, first + ci, wide(label).as_ptr());
-                if ci == 0 || ci == 10 {
-                    AppendMenuW(ring_menu, MF_SEPARATOR, 0, null());
-                }
-            }
-            AppendMenuW(colors, MF_POPUP, ring_menu as usize, wide(name).as_ptr());
-        }
-        AppendMenuW(menu, MF_POPUP, colors as usize, wide("轮盘颜色更改").as_ptr());
-        add(18, "桌面只显示圆环和数字", rings_only, true);
-        choices(menu, "玻璃", 30, &GLASS, Some(glass));
-        let part = choices(menu, "背景", 40, &MOODS.map(|m| m.1), MOODS.iter().position(|m| m.0 == mood));
-        AppendMenuW(part, MF_SEPARATOR, 0, null());
-        let flags = if follows { MF_CHECKED } else { 0 } | if mood.provider().is_none() { MF_GRAYED } else { 0 };
-        AppendMenuW(part, MF_STRING | flags, 49, wide("点开时换颜色").as_ptr());
-        add(26, "隐藏时钟", false, true);
-        line();
-        add(2, "放在桌面上", pinned, !still);
-        add(3, "保持在其他窗口前面", in_front, pinned);
-        add(19, "静音额度提醒（23–8 点自动静音）", mute_reminders, !still);
-        add(4, "开机自动启动", system::starts_with_windows().is_some(), true);
+        line(display);
+        add(display, 26, "暂时显示秒数（10 秒）", false, true);
+
+        line(menu);
+        let preferences = group(menu, "偏好设置", true);
+        add(preferences, 19, "静音额度提醒（23–8 点自动静音）", mute_reminders, !still);
+        add(preferences, 4, "开机自动启动", system::starts_with_windows().is_some(), true);
         if !claude_connected(&claude_settings()) {
-            add(5, "接上 Claude Code 状态栏", false, true);
+            add(preferences, 5, "接上 Claude Code 状态栏", false, true);
         }
-        line();
-        add(6, "Codex 重置公告", false, true);
-        add(7, "Claude 重置公告", false, true);
-        add(8, "Antigravity 重置公告", false, true);
-        line();
-        add(16, "自动安装更新", auto_update, !still);
-        add(15, "查看更新日志", false, true);
-        line();
-        add(9, "退出 QuotaGlass", false, true);
+        add(preferences, 16, "自动安装更新", auto_update, !still);
+
+        line(menu);
+        let news = group(menu, "重置公告", true);
+        for (id, label) in [(6, "Codex"), (7, "Claude"), (8, "Antigravity")] {
+            add(news, id, label, false, true);
+        }
+        add(menu, 15, "查看更新日志", false, true);
+        line(menu);
+        add(menu, 9, "退出 QuotaGlass", false, true);
 
         let mut at = POINT::default();
         GetCursorPos(&mut at);
+        // Apps/Shift+F10 can arrive with the pointer on a different screen.
+        // In that case anchor the menu to the card, not wherever the pointer was left.
+        let mut card = RECT::default();
+        if owner != MAIN.load(Relaxed) && GetWindowRect(owner, &mut card) != 0
+            && (at.x < card.left || at.x >= card.right || at.y < card.top || at.y >= card.bottom)
+        {
+            at = POINT { x: (card.left + card.right) / 2, y: (card.top + card.bottom) / 2 };
+        }
         with_app(|app| app.is_in_menu = true);
         // Without this the menu would not close when something else is clicked.
         SetForegroundWindow(owner);
-        let chosen = TrackPopupMenu(menu, TPM_RETURNCMD | TPM_RIGHTBUTTON, at.x, at.y, 0, owner, null());
-        DestroyMenu(menu);
+        let chosen = crate::menu::track(menu, owner, at);
         if (93..=95).contains(&chosen) && !still {
             let i = chosen as usize - 93;
             let prompt = format!("要用当前外观覆盖个人主题 {} 吗？", i + 1);
@@ -1783,6 +1800,7 @@ fn point(lparam: LPARAM) -> POINT {
 }
 
 unsafe extern "system" fn on_message(window: HWND, message: u32, wparam: WPARAM, lparam: LPARAM) -> LRESULT {
+    if let Some(result) = crate::menu::message(message, wparam, lparam) { return result; }
     let main = window == MAIN.load(Relaxed);
     let after = match message {
         WM_TIMER => with_app(|app| app.timer(window, wparam)).map(|_| After::Nothing),

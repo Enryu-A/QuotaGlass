@@ -55,6 +55,10 @@ fn beside(lit: &str, provider: &str) -> f64 {
 
 /// Glass without anything behind it.
 const DEEP: [f64; 3] = [0.06, 0.10, 0.31];
+/// The same depth layer as macOS LightView, in sRGB. Keep wallpaper in the material,
+/// but give the glass a stable navy identity on a bright or neutral desktop.
+const DEEP_TOP: [f64; 3] = [38.0 / 255.0, 58.0 / 255.0, 141.0 / 255.0];
+const DEEP_BOTTOM: [f64; 3] = [17.0 / 255.0, 30.0 / 255.0, 77.0 / 255.0];
 
 /// The light in the glass. The first three let the dials' lights run into each other and lay the whole card in one
 /// provider's. Deep keeps one blue through the whole card, with each light close behind its dial.
@@ -110,8 +114,15 @@ impl Tinge {
     /// The blue at `y`, and how much of it covers what shines through. It deepens on the way down and is never black
     /// or grey. Glass that opens keeps what it has.
     fn at(self, y: f64, height: f64, grows_up: bool) -> ([f64; 3], f64) {
+        if self.mood == Mood::Deep {
+            // The regular choice matches the Mac's 79–85% depth layer. The clear and
+            // shaded choices still have real, distinct wallpaper transmission.
+            const FAR: f64 = 180.0;
+            let down = if grows_up { 1.0 - (height - y) / FAR } else { y / FAR }.clamp(0.0, 1.0);
+            let (from, to) = [(0.66, 0.73), (0.79, 0.85), (0.90, 0.95)][self.clear.min(2)];
+            return (mix(DEEP_TOP, DEEP_BOTTOM, down), from + (to - from) * down);
+        }
         let ([above, below], shares, more, far) = match self.mood {
-            Mood::Deep => ([[0.204, 0.314, 0.847], [0.106, 0.122, 0.439]], [0.34, 0.5, 0.64], 0.5, 240.0),
             Mood::Blue => ([[0.075, 0.25, 0.72], [0.045, 0.11, 0.44]], [0.18, 0.30, 0.48], 0.42, 320.0),
             Mood::Sakura => ([[0.46, 0.25, 0.44], [0.24, 0.14, 0.34]], [0.24, 0.36, 0.52], 0.40, 300.0),
             _ => ([[0.13, 0.21, 0.66], [0.07, 0.07, 0.40]], [0.12, 0.22, 0.4], 0.45, 330.0),
@@ -357,6 +368,12 @@ pub const CELL: f64 = 4.0;
 pub const BLEED: f64 = 24.0;
 
 impl Backdrop {
+    /// A neutral, already-frosted sample if Windows cannot capture the desktop.
+    /// Use the selected glass tint instead of silently reverting to the old gray-blue.
+    pub fn fallback(tint: Tinge) -> Self {
+        Self { width: 1, height: 1, cells: vec![[0.12, 0.16, 0.29]], offset: (0.0, 0.0), zoom: 1.0, tint }
+    }
+
     /// The size, in cells, for glass of the given size in points.
     pub fn size(width: f64, height: f64) -> (usize, usize) {
         let cells = |points: f64| ((points + 2.0 * (MARGIN + BLEED)) / CELL).ceil() as usize;
@@ -533,13 +550,14 @@ pub fn ring_palette(provider: &str, choice: usize) -> [[f64; 3]; 2] {
     }
 }
 
-/// Each provider's default deep and lighter colors, tuned for the Windows 11 Bloom palette.
+/// Default ring and light colors match macOS Tint.of. Custom palettes keep their
+/// saved indices, and the independent Windows Gemini provider keeps its glacier teal.
 pub fn tints(id: &str) -> [[f64; 3]; 2] {
     match id {
-        "gemini" => [[0.06, 0.55, 0.61], [0.45, 0.85, 0.90]],      // 冰川青
-        "codex" => [[0.00, 0.40, 0.75], [0.30, 0.76, 1.00]],       // Fluent 蓝
-        "claude" => [[0.85, 0.40, 0.23], [1.00, 0.69, 0.52]],      // 柔和珊瑚橙
-        _ => [[0.29, 0.34, 0.75], [0.62, 0.66, 1.00]],             // 靛青紫
+        "gemini" => [[0.06, 0.55, 0.61], [0.45, 0.85, 0.90]],
+        "codex" => [[0.18, 0.55, 1.00], [0.56, 0.89, 1.00]],
+        "claude" => [[1.00, 0.35, 0.18], [1.00, 0.75, 0.54]],
+        _ => [[0.54, 0.30, 1.00], [0.88, 0.72, 1.00]],
     }
 }
 
@@ -606,8 +624,11 @@ impl Canvas {
                 let pixel = &mut line[column];
                 if left > 0.0 && pixel[3] > 150 {
                     let alpha = strength * left * left;
+                    // The outline is premultiplied BGRA, including its antialiased
+                    // corners. Tint the material, not the desktop outside the glass.
+                    let coverage = pixel[3] as f32 / 255.0;
                     for (p, c) in pixel.iter_mut().zip(color) {
-                        *p = (*p as f32 + (c - *p as f32) * alpha + 0.5) as u8;
+                        *p = (*p as f32 + (coverage * c - *p as f32) * alpha + 0.5) as u8;
                     }
                 }
             }
@@ -839,14 +860,15 @@ pub fn landing_mark((width, height): (i32, i32), radius: f64, scale: f64) -> (Ca
 fn glass(
     canvas: &mut Canvas, rows: Range<usize>, (width, height): (f64, f64), radius: f64, scale: f64, grows_up: bool, backdrop: Option<&Backdrop>,
 ) {
-    const RIM: f64 = 16.0;
     let outline = Outline::new((width, height), radius);
-    let turned = |inside: f64| (1.0 - inside / RIM).clamp(0.0, 1.0);
-    // Glass bends what lies behind it near its rim.
-    let bend = |inside: f64| 30.0 * turned(inside).powi(2);
+    let is_deep = backdrop.is_some_and(|b| b.tint.mood == Mood::Deep);
+    // Deep glass has a fine lens edge, not a broad white molded bevel. Keep
+    // the existing edge for the other wallpaper-specific materials.
+    let rim_width = if is_deep { 8.0 } else { 16.0 };
+    let turned = |inside: f64| (1.0 - inside / rim_width).clamp(0.0, 1.0);
+    let bend = |inside: f64| (if is_deep { 12.0 } else { 30.0 }) * turned(inside).powi(2);
 
     // The rim of deep glass catches light at two opposite corners. Along the sides it just ends, or it reads as an outline.
-    let is_deep = backdrop.is_some_and(|b| b.tint.mood == Mood::Deep);
     let corners = |x: f64, y: f64| {
         let near = |away: f64| (1.0 - away / SHEEN).clamp(0.0, 1.0);
         let (above, below) = (near(y), near(height - y));
@@ -874,11 +896,16 @@ fn glass(
                 }
                 None => lay(DEEP, 0.72 * cover),
             }
-            lay(WHITE, (0.03 + 0.07 * (1.0 - y / SHEEN).clamp(0.0, 1.0).powi(2)) * cover);
+            let top_light = (1.0 - y / SHEEN).clamp(0.0, 1.0).powi(2);
+            // Mac's sheen disappears into the navy body; the old constant white
+            // component made the entire Windows card look cloudy and plastic.
+            let sheen = if is_deep { 0.10 * top_light } else { 0.03 + 0.07 * top_light };
+            lay(WHITE, sheen * cover);
             // Light from the upper left, answered at the lower right.
             let facing = nx * -0.55 + ny * -0.84;
             let shine = if facing > 0.0 { 0.3 + 0.7 * facing } else { 0.3 - 0.4 * facing };
-            lay(WHITE, 0.14 * turned(inside).powi(4) * shine * cover);
+            let bevel = if is_deep { 0.045 } else { 0.14 };
+            lay(WHITE, bevel * turned(inside).powi(4) * shine * cover);
             let rim = if is_deep { corners(x, y) } else { 0.62 * shine };
             lay(WHITE, rim * (1.0 - (inside - 0.6).abs()).max(0.0) * cover);
         }
@@ -1178,13 +1205,37 @@ impl<'a> Pen<'a> {
     }
 }
 
+/// Prefer the normal footer spacing and full label, but preserve both useful reset
+/// times before falling back to one. Localized dates can be wider in another time zone.
+#[derive(Debug, PartialEq)]
+struct AgendaFit {
+    short_label: bool,
+    count: usize,
+    gap: f64,
+    total: f64,
+}
+fn fit_agenda(labels: [f64; 2], items: &[f64], available: f64) -> Option<AgendaFit> {
+    for count in (1..=items.len().min(2)).rev() {
+        let item_width = items[..count].iter().sum::<f64>();
+        for (label_index, label_width) in labels.into_iter().enumerate() {
+            for gap in [16.0, 12.0] {
+                let total = label_width + item_width + gap * count as f64;
+                if total <= available {
+                    return Some(AgendaFit { short_label: label_index == 1, count, gap, total });
+                }
+            }
+        }
+    }
+    None
+}
+
 /// A part of the panel that is drawn on its own, and only again when it looks different.
 #[derive(Clone, PartialEq)]
 enum Part {
     Face { provider: String, palette: [[f64; 3]; 2], dark_on_light: bool, rings: Vec<Look>, festival: Festival, age: f64, place: Place, zoom: f64, number: String, low: bool, fit: f64, alpha: f64, empty: bool },
     Rows { palette: [[f64; 3]; 2], lines: Vec<[String; 3]>, columns: Columns, corner: (f64, f64), low: Vec<bool>, alpha: f64, focus: bool, paler: f64 },
     Dots { chosen: Layout, count: usize, x: f64, y: f64, alpha: f64 },
-    ResetSchedule { label: String, items: Vec<String>, left: f64, across: f64, center: f64, total: f64, widths: Vec<f64>, alpha: f64 },
+    ResetSchedule { label: String, items: Vec<String>, left: f64, across: f64, center: f64, total: f64, widths: Vec<f64>, gap: f64, alpha: f64 },
     Detail { reading: Reading, updated: String, spin: f64, over: [f64; 2], open: f64, alpha: f64, bottom: f64 },
     Failure(String),
     Handle(f64),
@@ -1456,21 +1507,19 @@ impl Scene<'_> {
         if !self.rings_only && !self.is_clock && self.held.is_none() && schedule_alpha > 0.004 && self.stage>=crate::layout::HEIGHT+14.0 {
             let mut items = crate::view::reset_schedule(self.readings.iter().filter(|r|self.dials.iter().any(|d|d.provider==r.id)));
             if !items.is_empty() {
-                let mut label = "下次重置".to_owned();
                 let measure = |ink: &mut Ink, text: &str,size:f64| (ink.text(text,Font::Text,size).ink.width as f64/scale).ceil();
-                let mut widths = vec![measure(ink,&label,10.5)];
-                widths.extend(items.iter().map(|item|measure(ink,item,11.5)));
-                let total_width = |widths: &[f64]| widths.iter().sum::<f64>() + 16.0*(widths.len()-1) as f64;
-                let available=self.across-36.0;
-                if total_width(&widths)>available {
-                    label="下一次".into();widths[0]=measure(ink,&label,10.5);
-                }
-                if total_width(&widths)>available {items.truncate(1);widths.truncate(2);}
-                let total=total_width(&widths);
-                if total<=available {
+                let labels = ["下次重置", "下一次"];
+                let label_widths = labels.map(|label| measure(ink,label,10.5));
+                let item_widths: Vec<_> = items.iter().map(|item|measure(ink,item,11.5)).collect();
+                if let Some(fit) = fit_agenda(label_widths, &item_widths, self.across-36.0) {
+                    let n = usize::from(fit.short_label);
+                    let label = labels[n].to_owned();
+                    items.truncate(fit.count);
+                    let mut widths = vec![label_widths[n]];
+                    widths.extend_from_slice(&item_widths[..fit.count]);
                     let center=self.stage-14.0;
                     parts.push((area(self.left+12.0,center-13.0,self.left+self.across-12.0,center+10.0),
-                        Part::ResetSchedule {label,items,left:self.left,across:self.across,center,total,widths,alpha:schedule_alpha}));
+                        Part::ResetSchedule {label,items,left:self.left,across:self.across,center,total:fit.total,widths,gap:fit.gap,alpha:schedule_alpha}));
                 }
             }
         }
@@ -1682,27 +1731,27 @@ impl Scene<'_> {
                     if low[i] {
                         pen.dye(low_text);
                     }
-                    pen.text(caption, Font::Text, *size, right + GAP, y, 0.0, 0.8 * alpha, f64::MAX);
+                    pen.text(caption, Font::Text, *size, right + GAP, y, 0.0, 0.86 * alpha, f64::MAX);
                 }
                 if *focus {
                     let (y, x) = (top + ROW * lines.len() as f64 + 2.0, left + columns.width() / 2.0);
                     piece.stroke(at(x - 9.0, y), at(x + 9.0, y), 2.0 * scale, chrome, 0.9);
                 }
             }
-            Part::ResetSchedule {label,items,left,across,center,total,widths,alpha} => {
+            Part::ResetSchedule {label,items,left,across,center,total,widths,gap,alpha} => {
                 piece.stroke(at(left+18.0,center-12.0),at(left+across-18.0,center-12.0),0.5*scale,chrome,0.16*alpha);
                 let x=left+(across-total)/2.0;
                 pen.text(label,Font::Text,10.5,MARGIN+x,MARGIN+center,0.0,0.88*alpha,f64::MAX);
                 pen.dye([0.66,0.77,0.94]);
-                let mut start=x+widths[0]+16.0;
+                let mut start=x+widths[0]+gap;
                 for (i,item) in items.iter().enumerate() {
                     if i>0 {
-                        let sep=start-8.0;
+                        let sep=start-gap/2.0;
                         piece.stroke(at(sep,center-3.0),at(sep,center+3.0),0.7*scale,chrome,0.35*alpha);
                     }
                     pen.text(item,Font::Text,11.5,MARGIN+start,MARGIN+center,0.0,0.94*alpha,f64::MAX);
                     pen.dye(chrome);
-                    start+=widths[i+1]+16.0;
+                    start+=widths[i+1]+gap;
                 }
             }
             Part::Dots { chosen, count, x, y, alpha: shown } => {
@@ -1757,7 +1806,7 @@ impl Scene<'_> {
         let factor = pen.ink.style.factor();
         let plain = PLAIN * factor;
         let title = pen.text(reading.name, Font::Strong, 15.0 * factor, left, y, 0.0, alpha(y), 155.0);
-        pen.text(updated, Font::Text, 12.0 * factor, right - 54.0, y, 1.0, 0.72 * alpha(y), right - left - title - 64.0);
+        pen.text(updated, Font::Text, 12.0 * factor, right - 54.0, y, 1.0, 0.80 * alpha(y), right - left - title - 64.0);
         let dark_on_light = self.rings_only && pen.ink.style.is_dark();
         let chrome = if dark_on_light { pen.ink.style.foreground(WHITE) } else { WHITE };
         let low_text = pen.ink.style.low_text(dark_on_light);
@@ -2281,6 +2330,82 @@ mod tests {
     }
 
     #[test]
+    fn default_provider_colors_match_mac_without_changing_saved_custom_palettes() {
+        assert_eq!(tints("codex"), [[0.18, 0.55, 1.0], [0.56, 0.89, 1.0]]);
+        assert_eq!(tints("claude"), [[1.0, 0.35, 0.18], [1.0, 0.75, 0.54]]);
+        assert_eq!(tints("antigravity"), [[0.54, 0.30, 1.0], [0.88, 0.72, 1.0]]);
+        // This is an explicitly selected Windows palette, not the default on the Mac.
+        assert_eq!(ring_palette("codex", 11)[0], [0.0, 103.0 / 255.0, 192.0 / 255.0]);
+    }
+
+    #[test]
+    fn deep_glass_uses_mac_navy_and_keeps_three_distinct_transmission_levels() {
+        let regular = Tinge { clear: 1, mood: Mood::Deep };
+        assert_eq!(regular.at(0.0, 180.0, false), (DEEP_TOP, 0.79));
+        let (bottom, share) = regular.at(180.0, 180.0, false);
+        assert_eq!(bottom, DEEP_BOTTOM);
+        assert!((share - 0.85).abs() < 1e-12);
+        for y in [0.0, 60.0, 164.0, 320.0] {
+            let transmission = [0, 1, 2].map(|clear| Tinge { clear, mood: Mood::Deep }.at(y, 320.0, false).1);
+            assert!(transmission[0] < transmission[1] && transmission[1] < transmission[2] && transmission[2] < 1.0);
+            // An expanding detail keeps the same physical color at its anchored edge.
+            assert_eq!(regular.at(y, 320.0, true), regular.at(y + 40.0, 360.0, true));
+        }
+    }
+
+    #[test]
+    fn deep_glass_pixels_are_navy_readable_and_premultiplied_on_different_wallpapers() {
+        let tint = Tinge { clear: 1, mood: Mood::Deep };
+        let size = (524.0, 180.0);
+        let (w, h) = pixel_size(size, 1.0);
+        let (bw, bh) = Backdrop::size(size.0, size.1);
+        let luminance = |rgb: [f64; 3]| {
+            let linear = rgb.map(|c| if c <= 0.04045 { c / 12.92 } else { ((c + 0.055) / 1.055).powf(2.4) });
+            0.2126 * linear[0] + 0.7152 * linear[1] + 0.0722 * linear[2]
+        };
+        let sample = |canvas: &Canvas, x: usize, y: usize| {
+            let [b, g, r, a] = canvas.pixels[(y + MARGIN as usize) * canvas.width + x + MARGIN as usize];
+            assert_eq!(a, 255);
+            [r, g, b].map(|c| f64::from(c) / 255.0)
+        };
+        let mut bodies = Vec::new();
+        for wall in [[12, 18, 25, 255], [128, 128, 128, 255], [255, 255, 255, 255], [76, 180, 244, 255]] {
+            let mut backdrop = Backdrop::new(bw, bh, &vec![wall; bw * bh]);
+            backdrop.tint = tint;
+            let mut canvas = Canvas::new(w, h);
+            glass(&mut canvas, 0..h, size, RADIUS, 1.0, false, Some(&backdrop));
+            let body = sample(&canvas, 262, 130);
+            assert!(body[2] > body[0] + 0.11 && body[2] > body[1] + 0.10, "{wall:?}: {body:?}");
+            let footer = mix(body, [0.66, 0.77, 0.94], 0.88);
+            let contrast = (luminance(footer) + 0.05) / (luminance(body) + 0.05);
+            assert!(contrast >= 4.5, "{wall:?}: footer contrast {contrast}");
+            bodies.push(body);
+            for (id, x) in [("codex", 88), ("claude", 262), ("antigravity", 436)] {
+                canvas.shine((x as f32 + MARGIN as f32, 61.0 + MARGIN as f32),
+                    (128.0, 128.0), tints(id)[0].map(|c| c as f32), 0.52);
+                // Main quota number is white, even where one provider's light is strongest.
+                let contrast = 1.05 / (luminance(sample(&canvas, x, 61)) + 0.05);
+                assert!(contrast >= 4.5, "{wall:?} {id}: contrast {contrast}");
+            }
+            assert!(canvas.pixels.iter().all(|p| p[..3].iter().all(|&c| c <= p[3])));
+        }
+        // Different wallpapers still affect the material; the result isn't painted opaque blue.
+        assert!(bodies[2][0] > bodies[0][0] + 0.025);
+        let fallback = Backdrop::fallback(tint);
+        assert_eq!(fallback.tint, tint);
+        assert_eq!(fallback.sample(500.0, 300.0), fallback.sample(0.0, 0.0));
+    }
+
+    #[test]
+    fn light_does_not_overflow_premultiplied_edge_pixels() {
+        let mut canvas = Canvas::new(1, 1);
+        canvas.pixels[0] = [140, 140, 140, 160];
+        canvas.shine((0.5, 0.5), (1.0, 1.0), [1.0; 3], 0.8);
+        assert_eq!(canvas.pixels[0][3], 160);
+        assert!(canvas.pixels[0][..3].iter().all(|&c| c <= 160));
+    }
+
+    #[test]
     fn text_preferences_are_backward_compatible() {
         let defaults = serde_json::from_str::<TextStyle>("{}").unwrap();
         assert_eq!(defaults.factor(), 1.0);
@@ -2326,6 +2451,19 @@ mod tests {
         assert_eq!(set("61%", Font::Number), [piece("61", 1.0, 0.04), piece("%", 0.52, 0.0)]);
         assert_eq!(set("Claude 5 h", Font::Strong), [piece("Claude 5 h", 1.0, 0.0)]);
         assert_eq!(set("", Font::Text), []);
+    }
+
+    #[test]
+    fn footer_keeps_two_resets_when_localized_dates_need_a_compact_gap() {
+        // Typical 2-provider card when the current local time is after 22:00:
+        // one short reset is tomorrow and the next weekly reset includes a date.
+        let fit = fit_agenda([42.0, 32.0], &[106.0, 143.0], 308.0).unwrap();
+        assert_eq!(fit, AgendaFit { short_label: true, count: 2, gap: 12.0, total: 305.0 });
+        let wide = fit_agenda([42.0, 32.0], &[106.0, 143.0], 488.0).unwrap();
+        assert_eq!(wide, AgendaFit { short_label: false, count: 2, gap: 16.0, total: 323.0 });
+        let fallback = fit_agenda([42.0, 32.0], &[160.0, 160.0], 308.0).unwrap();
+        assert_eq!(fallback, AgendaFit { short_label: false, count: 1, gap: 16.0, total: 218.0 });
+        assert!(fit_agenda([42.0, 32.0], &[300.0], 308.0).is_none());
     }
 
     // Layout regression with a deterministic, conservative test font: actual GDI rendering remains the native gallery's job.

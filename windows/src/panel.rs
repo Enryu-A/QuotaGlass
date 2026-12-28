@@ -2,7 +2,8 @@
 
 use crate::charms::stir;
 use crate::festival::{Festival, MARKS, PLAY_TIME};
-use crate::landing::Landing;
+use crate::docking::scaled_grip;
+use crate::landing::{edge_mark, Guides, Landing};
 use crate::layout::{self, Arrangement, Dress, Layout, Mover, GAP, HEIGHT, PULL, SPEED, WIDTH};
 use crate::motion::{Confetti, Flake, Glow, ShakeSense, Spring};
 use crate::paint::*;
@@ -74,6 +75,9 @@ struct Carry {
     is_moving: bool,
     /// Where it goes when it is let go now, unless it stays right there.
     landing: Option<Landing>,
+    /// The last pointer, destination screen and user-chosen zoom; also lets Ctrl
+    /// update the alignment guide while the mouse is held still.
+    last: Option<(POINT, Screen, f64)>,
     /// Shown above every other window even before.
     was_above: bool,
     /// Taken by a dial's small text, which is a click on that dial if the card stays where it is.
@@ -87,13 +91,15 @@ struct Slide {
     y: Spring,
 }
 
-/// The outline around the place where the card will land.
+/// The alignment guides at the matching edges of the destination.
 struct Mark {
     sky: Sky,
     /// From its window to the card.
     room: i32,
     /// The card it was drawn for, and where it stands.
     size: (i32, i32),
+    scale: f64,
+    guides: Guides,
     at: (i32, i32),
 }
 
@@ -213,6 +219,8 @@ pub struct Panel {
     pull: Option<Pull>,
     carry: Option<Carry>,
     slide: Option<Slide>,
+    /// The monitor under the hand at drop, before the panel takes on its DPI.
+    landing_screen: Option<String>,
     mark: Option<Mark>,
     stretch: Option<Stretch>,
     /// The dials are not at rest where they belong.
@@ -382,7 +390,7 @@ impl Panel {
         let mut panel = Self {
             window, pinned, anchor, scale: screen.scale * content.zoom_on(screen, zoom), dpi: screen.scale, detail: None, is_open: false,
             stage: Spring::new(content.stage_height(pinned), SPEED), extra: Spring::new(content.failure_height(), 16.0),
-            width: Spring::new(content.width(), SPEED), across: Spring::new(content.width(), SPEED), movers: HashMap::new(), grab: None, pull: None, carry: None, slide: None, mark: None, stretch: None,
+            width: Spring::new(content.width(), SPEED), across: Spring::new(content.width(), SPEED), movers: HashMap::new(), grab: None, pull: None, carry: None, slide: None, landing_screen: None, mark: None, stretch: None,
             is_loose: false, on_edge: false, on_corner: false, is_near: false, left_of_dials: 0.0, hovered: None, over: None, lit: None, before: None, spin: 0.0, focus: None, springs: HashMap::new(), glow: Glow::default(), cheers: VecDeque::new(),
             low: HashSet::new(), warned: now, has_news: false, is_moving: true, last_step: now, shown_at: now,
             clock_until: None, festival: None, dressed_at: now, globe: None, ink: None, backdrop: None, behind: ((0, 0), 1.0), sheet: None, still: None, drawn_at: now,
@@ -546,9 +554,10 @@ impl Panel {
     pub fn carry(&mut self, at: POINT, words: Option<usize>, screen: &Screen, rings_only: bool) {
         // Caught on its way, it is in the hand already.
         let is_moving = self.slide.take().is_some();
+        self.landing_screen = None;
         self.carry = Some(Carry {
             start: at, before: self.anchor, words: words.filter(|_| !is_moving), sense: ShakeSense::new(at.x as f64 / self.dpi),
-            is_moving, landing: None, was_above: self.is_above() && !is_moving,
+            is_moving, landing: None, last: None, was_above: self.is_above() && !is_moving,
         });
         if rings_only { self.move_on(); } else { self.look_around(screen); }
     }
@@ -585,7 +594,9 @@ impl Panel {
         self.pull.is_some() || self.carry.is_some() || self.stretch.is_some() || self.grab.as_ref().is_some_and(|g| g.is_drag)
     }
 
-    pub fn drag_to(&mut self, at: POINT, screen: &Screen, content: &Content) {
+    pub fn is_stretching(&self) -> bool { self.stretch.is_some() }
+
+    pub fn drag_to(&mut self, at: POINT, screen: &Screen, preferred_zoom: f64, content: &Content) {
         if let Some(g) = &mut self.grab {
             g.trail.add(at);
             if !g.is_drag && is_far(g.start, at, self.scale) {
@@ -599,15 +610,18 @@ impl Panel {
             let down = (at.y - p.start.y) as f64 / self.scale * if self.anchor.grows_up { -1.0 } else { 1.0 };
             p.to = Some(layout::pulled(p.from + down / PULL));
         }
-        let landing = self.landing(at, screen, content);
-        if let Some(c) = self.carry.as_mut().filter(|c| c.is_moving || is_far(c.start, at, 0.6 * self.dpi)) {
-            (c.words, c.is_moving) = (None, true);
-            let is_shaken = c.sense.moved(at.x as f64 / self.dpi, unsafe { GetMessageTime() } as f64 / 1000.0);
-            // It follows the hand exactly. An outline shows where it will go.
-            (self.anchor.x, self.anchor.y) = (c.before.x + at.x - c.start.x, c.before.y + at.y - c.start.y);
-            c.landing = Some(landing);
-            if is_shaken {
-                self.shake();
+        if self.carry.as_ref().is_some_and(|c| c.is_moving || is_far(c.start, at, 0.6 * self.dpi)) {
+            let landing = self.landing(at, screen, preferred_zoom, content);
+            if let Some(c) = &mut self.carry {
+                (c.words, c.is_moving) = (None, true);
+                let is_shaken = c.sense.moved(at.x as f64 / self.dpi, unsafe { GetMessageTime() } as f64 / 1000.0);
+                // It follows the hand exactly; the real matching edges get a guide.
+                (self.anchor.x, self.anchor.y) = (c.before.x + at.x - c.start.x, c.before.y + at.y - c.start.y);
+                c.landing = Some(landing);
+                c.last = Some((at, *screen, preferred_zoom));
+                if is_shaken {
+                    self.shake();
+                }
             }
         }
         if let Some(s) = &self.stretch {
@@ -633,8 +647,15 @@ impl Panel {
             // The wide picture was only needed on the way.
             self.renew();
         }
-        if let Some(landing) = carry.as_ref().filter(|c| c.is_moving).and_then(|c| c.landing) {
-            self.slide_to(landing.shift);
+        if let Some(c) = carry.as_ref().filter(|c| c.is_moving) {
+            if let (Some(landing), Some((_, screen, preferred_zoom))) = (c.landing, c.last) {
+                // Use exactly the geometry shown by the guide. Waiting to rescale
+                // until after the slide can pick the wrong monitor and shift the card again.
+                self.dpi = screen.scale;
+                self.resize(content.zoom_on(&screen, preferred_zoom));
+                self.landing_screen = Some(screen.name());
+                self.slide_to(landing.shift);
+            }
         }
         if let Some(words) = carry.and_then(|c| c.words) {
             return Some(words);
@@ -705,13 +726,15 @@ impl Panel {
 
     /// Where the card would land if it were let go with the pointer here. It lines up as large as it is while closed.
     /// With the control key it stays where it is put, as with the command key on the Mac.
-    fn landing(&self, at: POINT, screen: &Screen, content: &Content) -> Landing {
-        let (mut x, mut y) = (self.anchor.x, self.anchor.y);
+    fn landing(&self, at: POINT, screen: &Screen, preferred_zoom: f64, content: &Content) -> Landing {
+        let (mut live_x, mut live_y) = (self.anchor.x, self.anchor.y);
         if let Some(c) = &self.carry {
-            (x, y) = (c.before.x + at.x - c.start.x, c.before.y + at.y - c.start.y);
+            (live_x, live_y) = (c.before.x + at.x - c.start.x, c.before.y + at.y - c.start.y);
         }
         // On another screen it takes on that one's scale once it lies there.
-        let scale = screen.scale * content.zoom_on(screen, self.zoom());
+        // Use the saved zoom, not the source monitor's possibly smaller effective zoom.
+        let scale = screen.scale * content.zoom_on(screen, preferred_zoom);
+        let (x, y) = (scaled_grip(live_x, at.x, self.scale, scale), scaled_grip(live_y, at.y, self.scale, scale));
         let around = |(width, height): (f64, f64)| {
             let (width, height) = ((width * scale).round() as i32, (height * scale).round() as i32);
             let left = if self.anchor.from_right { x - width } else { x };
@@ -720,7 +743,15 @@ impl Panel {
         };
         let is_free = unsafe { GetAsyncKeyState(VK_CONTROL as i32) } < 0;
         let card = around((whole(content.width(), scale), whole(content.stage_height(self.pinned), scale)));
-        Landing::new(card, around((self.width.value, self.stage.value + self.extra.value)), screen, is_free)
+        let mut landing = Landing::new(card, around((self.width.value, self.stage.value + self.extra.value)), screen, is_free);
+        landing.shift.0 += x - live_x;
+        landing.shift.1 += y - live_y;
+        landing
+    }
+
+    /// Prefer the drop monitor over a monitor guessed from the old-DPI rectangle.
+    pub fn take_landing_screen(&mut self) -> Option<String> {
+        self.landing_screen.take()
     }
 
     fn slide_to(&mut self, (x, y): (i32, i32)) {
@@ -761,17 +792,17 @@ impl Panel {
         unsafe { GetWindowLongW(self.window, GWL_EXSTYLE) as u32 & WS_EX_TOPMOST != 0 }
     }
 
-    /// The outline around the place where the card will land, among the windows where the card will be.
+    /// The alignment lines at the destination, below the card.
     fn draw_mark(&mut self) {
-        let landing = self.carry.as_ref().filter(|c| c.is_moving).and_then(|c| Some((c.landing.filter(|l| l.is_caught)?, c.was_above)));
+        let landing = self.carry.as_ref().filter(|c| c.is_moving).and_then(|c| Some((c.landing.filter(Landing::is_caught)?, c.was_above)));
         if let Some((landing, was_above)) = landing {
             let RECT { left, top, right, bottom } = landing.card;
             let size = (right - left, bottom - top);
-            if self.mark.as_ref().is_none_or(|m| m.size != size) {
-                let (canvas, room) = landing_mark(size, RADIUS * size.1 as f64 / HEIGHT, landing.scale);
+            if self.mark.as_ref().is_none_or(|m| m.size != size || m.scale != landing.scale || m.guides != landing.guides) {
+                let (canvas, room) = edge_mark(size, landing.scale, landing.guides);
                 self.mark = Sky::named((canvas.width, canvas.height), windows_sys::core::w!("QuotaGlass landing")).map(|mut sky| {
                     sky.picture.pixels_mut().copy_from_slice(&canvas.pixels);
-                    Mark { sky, room, size, at: (left, top) }
+                    Mark { sky, room, size, scale: landing.scale, guides: landing.guides, at: (left, top) }
                 });
             }
             if let Some(m) = &mut self.mark {
@@ -785,7 +816,7 @@ impl Panel {
             }
         }
         let alpha = self.value("mark", "").unwrap_or(0.0);
-        if landing.is_none() && alpha < 0.01 {
+        if landing.is_none() {
             self.mark = None;
         }
         if let Some(m) = &self.mark {
@@ -988,7 +1019,15 @@ impl Panel {
         let mut moving = is_clock || self.alpha() < 1.0;
         moving |= self.arrange(content, seconds);
         moving |= self.slide_on(seconds);
-        let is_caught = self.carry.as_ref().is_some_and(|c| c.is_moving && c.landing.is_some_and(|l| l.is_caught));
+        // Ctrl can be pressed or released without a mouse move. Re-evaluate the
+        // target now, and while an opening/closing detail is changing size.
+        if let Some((at, screen, zoom)) = self.carry.as_ref().filter(|c| c.is_moving).and_then(|c| c.last) {
+            let landing = self.landing(at, &screen, zoom, content);
+            if let Some(c) = &mut self.carry {
+                c.landing = Some(landing);
+            }
+        }
+        let is_caught = self.carry.as_ref().is_some_and(|c| c.is_moving && c.landing.is_some_and(|l| l.is_caught()));
         moving |= self.ease("mark", "", 0.0, is_caught as u8 as f64, 40.0, seconds);
         let is_dragging = self.is_dragging();
 
@@ -1038,7 +1077,7 @@ impl Panel {
             if near && !is_clock && !is_dragging {
                 arrived.push((dial.provider.clone(), dial.hands.iter().any(is_full)));
             }
-            let presence = if chosen.as_ref().is_none_or(|c| *c == dial.provider) { 1.0 } else { 0.64 };
+            let presence = if chosen.as_ref().is_none_or(|c| *c == dial.provider) { 1.0 } else { 0.86 };
             moving |= self.ease("presence", &dial.provider, 1.0, presence, 16.0, seconds);
             // A dial gives way while it is pressed.
             let is_pressed = self.grab.as_ref().is_some_and(|g| !g.is_drag && g.provider == dial.provider);
@@ -1269,6 +1308,10 @@ impl Panel {
         let (width, height) = pixel_size(size, self.scale);
         let margin = self.pixels(MARGIN);
         let (left, top) = self.corner();
+        if self.backdrop.is_none() {
+            // Keep the requested material when capturing the backdrop is unavailable.
+            self.backdrop = Some(Backdrop::fallback(content.tint));
+        }
         if let Some(b) = &mut self.backdrop {
             let ((x, y), scale) = self.behind;
             let view = (((left - margin - x) as f64 / scale, (top - margin - y) as f64 / scale), self.scale / scale, content.tint);
