@@ -61,8 +61,8 @@ func drawLogo(_ id: String, center: NSPoint, size: Double, opacity: Double = 1) 
 func withShadow(_ draw: () -> Void) {
     NSGraphicsContext.saveGraphicsState()
     let shadow = NSShadow()
-    shadow.shadowColor = NSColor.ink.withAlphaComponent(0.34)
-    shadow.shadowBlurRadius = 4
+    shadow.shadowColor = NSColor.ink.withAlphaComponent(0.39)
+    shadow.shadowBlurRadius = 3
     shadow.shadowOffset = NSSize(width: 0, height: -1)
     shadow.set()
     draw()
@@ -75,7 +75,7 @@ func figure(_ value: String, center: NSPoint, size: Double, color: NSColor = .pa
     let full = 32.0, font = Lettering.font(full, .bold, isEven: false)
     let line = NSMutableAttributedString(string: value, attributes: [.font: font])
     if value.hasSuffix("%") {
-        let small = Lettering.font(full * 0.5, .semibold)
+        let small = Lettering.font(full * 0.55, .semibold)
         line.addAttribute(.font, value: small, range: NSRange(location: line.length - 1, length: 1))
     }
     let bounds = line.size()

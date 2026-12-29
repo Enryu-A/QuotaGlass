@@ -24,6 +24,15 @@ test('first actual observation of this day is used if present, previous day igno
  assert.equal(target.anchorAt,first.observedAt);
  assert.equal(target.anchorRemaining,64);
 });
+test('equal decimal readings retain the day anchor, a real refill moves it',()=>{
+ for(let n=1;n<=1000;n++){
+  const used=n/10;
+  const first={...w(100-used,now-HOUR),used};
+  const current={...first,observedAt:now};
+  assert.equal(pace(current,null,[first]).anchorAt,first.observedAt);
+  assert.equal(pace(w(100-(n-1)/10),null,[first]).anchorAt,now);
+ }
+});
 test('history correction and confirmed reset rebaseline instead of reviving old use',()=>{
  const corrected=pace(w(60),null,[w(69,dayStart+HOUR),w(40,now-2*HOUR),w(74,now-HOUR)]);
  assert.equal(corrected.anchorRemaining,74);

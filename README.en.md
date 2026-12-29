@@ -7,12 +7,12 @@
 <p align="center">Remaining 5-hour / weekly limits, reset countdowns and daily usage estimates</p>
 
 <p align="center">
-  <a href="https://github.com/Jay1023CN/QuotaGlass/releases/download/v0.6.22/QuotaGlass-Windows-x64.exe"><img src="docs/readme/download-windows.png" width="160" alt="Download Windows x64"></a>
+  <a href="https://github.com/Jay1023CN/QuotaGlass/releases/download/v0.6.23/QuotaGlass-Windows-x64.exe"><img src="docs/readme/download-windows.png" width="160" alt="Download Windows x64"></a>
   &nbsp;
-  <a href="https://github.com/Jay1023CN/QuotaGlass/releases/download/v0.6.22/QuotaGlass-macOS-arm64.zip"><img src="docs/readme/download-macos.png" width="160" alt="Download macOS arm64"></a>
+  <a href="https://github.com/Jay1023CN/QuotaGlass/releases/download/v0.6.23/QuotaGlass-macOS-arm64.zip"><img src="docs/readme/download-macos.png" width="160" alt="Download macOS arm64"></a>
 </p>
 
-<p align="center">Windows v0.6.22 · macOS v0.6.22</p>
+<p align="center">Windows v0.6.23 · macOS v0.6.23</p>
 
 <p align="center"><a href="README.md">简体中文</a> · English · <a href="https://github.com/Jay1023CN/QuotaGlass/releases">All releases</a> · <a href="LICENSE">MIT</a></p>
 
@@ -30,8 +30,8 @@ Each platform has its own release.
 
 | Platform | Download | Requirements |
 |---|---|---|
-| macOS | [v0.6.22 · ZIP](https://github.com/Jay1023CN/QuotaGlass/releases/download/v0.6.22/QuotaGlass-macOS-arm64.zip) | Apple silicon, macOS 14+, [Node.js](https://nodejs.org/) 20+ |
-| Windows | [v0.6.22 · EXE](https://github.com/Jay1023CN/QuotaGlass/releases/download/v0.6.22/QuotaGlass-Windows-x64.exe) | Windows 10/11 x64; no Node.js or .NET |
+| macOS | [v0.6.23 · ZIP](https://github.com/Jay1023CN/QuotaGlass/releases/download/v0.6.23/QuotaGlass-macOS-arm64.zip) | Apple silicon, macOS 14+, [Node.js](https://nodejs.org/) 20+ |
+| Windows | [v0.6.23 · EXE](https://github.com/Jay1023CN/QuotaGlass/releases/download/v0.6.23/QuotaGlass-Windows-x64.exe) | Windows 10/11 x64; no Node.js or .NET |
 
 **macOS:** Unzip, move `QuotaGlass.app` to Applications and open it. The app is not notarized. Verify where you downloaded it; if blocked on first launch, use Open Anyway under System Settings → Privacy & Security.
 
@@ -129,7 +129,7 @@ The rings change on special days; shake the card for an effect any day.
 <details>
 <summary>Snapshots, query interfaces and refresh options</summary>
 
-Codex, Claude Code and Antigravity can read an existing `~/.usage/quota_snapshot.json`. Old readings dim and expired windows disappear. The read-only Codex fallback briefly starts the app-server bundled with the official running desktop app, communicating over standard input/output; `QUOTAGLASS_DISABLE_CODEX_RPC=1` disables it. The Antigravity quota request still goes to its running desktop app on `127.0.0.1` on every refresh, including one you ask for. These programs may contact their providers for account data. About every five minutes QuotaGlass also reads three third-party reset announcement pages, [codex-resets.com](https://codex-resets.com/), [claude-reset.com](https://claude-reset.com/) and [antigravity-resets.com](https://antigravity-resets.com/), for reminders and estimated reset times; a valid early Codex reset announcement may adjust the usage plan but never changes the account balance. `QUOTAGLASS_DISABLE_RESET_FEED=1` turns that off. GitHub software updates run separately. QuotaGlass collects no telemetry.
+Codex, Claude Code and Antigravity can read an existing `~/.usage/quota_snapshot.json`. Old readings dim and expired windows disappear. The read-only Codex fallback briefly starts the app-server bundled with the official running desktop app, communicating over standard input/output; `QUOTAGLASS_DISABLE_CODEX_RPC=1` disables it. The Antigravity quota request still goes to its running desktop app on `127.0.0.1` on every refresh, including one you ask for. These programs may contact their providers for account data. About every five minutes QuotaGlass also reads AIHOT announcements for [Codex](https://aihot.news/codex-reset), [Claude](https://aihot.news/claude-reset) and [Antigravity](https://aihot.news/antigravity-reset). Estimated windows use device local time. A Codex announcement can adjust the conditional plan only if [Codex Reset](https://codex-reset.com/zh/) points to the same post. The account balance stays unchanged. `QUOTAGLASS_DISABLE_RESET_FEED=1` turns that off. GitHub software updates run separately. QuotaGlass collects no telemetry.
 
 </details>
 
@@ -150,7 +150,7 @@ For the most reliable reading, open 设置 → 用量限额 in Gemini, then choo
 | Platform | Package | Memory | Idle CPU |
 | --- | --- | --- | --- |
 | macOS | Around 0.30 MB | Around 19 MB | Near 0% |
-| Windows | Around 1.88 MB | 3–6 MB | 0% |
+| Windows | Around 1.97 MB | 3–6 MB | 0% |
 
 Package sizes are from the current releases (decimal MB). Runtime figures are historical measurements on a Mac mini and an older build on GitHub Windows Server 2025; they are not guarantees for every machine. Animation may use more resources. Intel Mac has no package. Pre-macOS 26 falls back to ordinary blur; its appearance on real hardware has not been verified. Windows Server 2025 was tested with sample quotas, and the signed-in Codex account read has been verified on real Windows and Mac desktops. More Windows 10/11 configurations, multi-monitor setups and signed-in Antigravity still need broader validation.
 
@@ -163,7 +163,9 @@ Package sizes are from the current releases (decimal MB). Runtime figures are hi
 
 `npm test` needs Node 20+ and no dependencies. `node tests/scenarios.mjs <folder>` writes every situation as a state file, and `QuotaGlass --state <file>` shows it without touching real data. `QUOTAGLASS_DATA_DIR` keeps test data apart. The workflows build both apps and photograph them on real desktops.
 
-Build on macOS with `./macos/build.sh` (macOS 26 SDK); on Windows run `cargo build --locked --release --bin QuotaGlass` inside `windows/`. See [DESIGN.md](DESIGN.md) for design rules and [CHANGELOG.md](CHANGELOG.md) for release notes in Chinese.
+Build on macOS with `./macos/build.sh` (macOS 26 SDK); on Windows run `cargo build --locked --release --bin QuotaGlass` inside `windows/`.
+
+See the [product scope](docs/PRODUCT.md), [design guidelines](docs/DESIGN.md), [design decisions](docs/decisions/) and [release notes in Chinese](CHANGELOG.md).
 
 </details>
 

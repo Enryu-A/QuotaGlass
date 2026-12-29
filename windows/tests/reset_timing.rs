@@ -24,11 +24,11 @@ fn actual_estimate_relaxes_conditional_budget_not_account_quota(){
  assert!(pace.early);assert_eq!(pace.horizon,s.estimate_at.unwrap());assert_eq!(w.reset_at,reset);assert_eq!(w.remaining,96.);
  assert_eq!(pace.target_reserve,0.);assert_eq!(w.budget(),Some(96./7.));
  p.announcement_scenario=Some(hint);
- assert!(planning_caption(&p,&w,now).starts_with("预计"));assert!(!announcement_clock(s.at,s.precision.as_deref(),s.estimate_at,now).contains("时间未定"));
+ assert!(planning_caption(&p,&w,now).starts_with("预计"));assert!(!announcement_clock(s.at,s.precision.as_deref(),s.estimate_at,None,now).contains("时间未定"));
  let legacy:Feed=serde_json::from_value(json!({"scheduled":{"at":s.at,"url":s.url,"checkedAt":now,"scenarioEligible":true,"global":true}})).unwrap();
  assert!(announcement_scenario(&p,legacy.scheduled.as_ref().unwrap().as_ref(),None,now).is_none());
  let retained=keep_announcement(Some(&legacy),now).scheduled.flatten().unwrap();assert_eq!(retained.precision.as_deref(),Some("unknown"));assert!(!retained.scenario_eligible);
- assert_eq!(announcement_clock(s.at,None,None,now),"时间未定");
+ assert_eq!(announcement_clock(s.at,None,None,None,now),"时间未定");
  let changed=Provider{windows:vec![Quota{remaining:100.,used:0.,reset_at:reset+3600000.,observed_at:now+1000.,..w}],..p.clone()};
  assert!(announcement_scenario(&changed,Some(&s),Some(&p),now+1000.).unwrap().superseded);
 }
@@ -79,4 +79,16 @@ fn estimated_plan_changes_horizon_not_real_day_anchor_or_account_and_expires(){
  assert!(!events.iter().any(|e|["schedule-cancelled","scheduled","schedule-missed"].contains(&e.kind.as_str())));
  let lost=quotaglass::plan::Schedule{estimate_at:None,scenario_eligible:false,..late};
  assert!(announcement_scenario(&changed,Some(&lost),Some(&changed),overdue+1000.).unwrap().superseded);
+}
+
+#[test]
+fn estimate_range_uses_local_clock_until_its_end() {
+ use quotaglass::when::{at_hour,local,HOUR};
+ let today=local(t("2026-12-29T12:00:00Z")).day;
+ let start=at_hour(today+1,8);
+ let end=at_hour(today+1,13)+0.5*HOUR;
+ let label=|now|announcement_clock(at_hour(today+1,16),Some("by"),Some(start),Some(end),now);
+ assert_eq!(label(at_hour(today,12)),"明早8:00–13:30（推算）");
+ assert_eq!(label(start+HOUR),"8:00–13:30（推算）");
+ assert_eq!(announcement_clock(at_hour(today+1,16),Some("by"),None,None,start),"最晚16:00");
 }

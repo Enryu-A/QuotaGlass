@@ -7,9 +7,9 @@ const DAY = 24 * HOUR;
 
 /** Small status pages that follow the official accounts. Only posts from the official hosts below count. */
 const SOURCES = {
-  codex: { url: 'https://codex-resets.com/api/v1/status', post: /^https:\/\/x\.com\/thsottiaux\/status\/\d+$/ },
-  claude: { url: 'https://claude-reset.com/api/v1/status', post: /^https:\/\/(x\.com|([a-z]+\.)?(claude|anthropic)\.com)\// },
-  antigravity: { url: 'https://antigravity-resets.com/api/v1/status', post: /^https:\/\/x\.com\/(_mohansolo|antigravity)\/status\/\d+$/i },
+  codex: { post: /^https:\/\/x\.com\/thsottiaux\/status\/\d+$/ },
+  claude: { post: /^https:\/\/(x\.com|([a-z]+\.)?(claude|anthropic)\.com)\// },
+  antigravity: { post: /^https:\/\/x\.com\/(_mohansolo|antigravity)\/status\/\d+$/i },
 };
 
 /** Both API shapes in one: what was posted last, a public credit still usable, and a reset announced for later. */
@@ -106,6 +106,46 @@ export function announcementScenario(provider, schedule, previous, now) {
     validUntil: (exact||eligible) && fresh && !superseded && at>now ? Math.min(at, schedule.checkedAt + 15*60000, w.observedAt + 15*60000) : 0 };
 }
 
+function recentFeed(id, data, old, now) {
+  const events = data.events.filter(e => e.type === 'direct_reset' || e.type === 'reset_credit');
+  const post = e => e.posts?.find(p => SOURCES[id].post.test(p.url));
+  let latest, next;
+  for (const event of events) {
+    const source = post(event);
+    if (!source) continue;
+    const { presentation: info, schedule, estimate } = event;
+    const banked = event.type === 'reset_credit';
+    if (event.status === 'confirmed' || info?.phase === 'in_progress') {
+      const at = info?.receipt?.observed?.from ?? event.confirmedAt ?? info?.startedAt ?? event.createdAt;
+      if (Date.parse(at) <= now && (!latest || Date.parse(at) > Date.parse(latest.announced_at))) {
+        latest = {id: old?.latest?.url === source.url ? old.latest.id : event.id, url: source.url,
+          announced_at: at, type: banked ? 'banked' : 'regular', usable_until: info?.redeemBefore};
+      }
+      continue;
+    }
+    if (banked || event.status !== 'announced' || info?.expired || info?.formUnclear) continue;
+    const exact = schedule?.precision === 'exact';
+    const end = exact ? schedule.from : schedule?.through ?? estimate?.through;
+    if (!(Date.parse(end) > now) || next && Date.parse(end) >= Date.parse(next.scheduled_for)) continue;
+    next = {status:'announced', type:'regular', announced_at:source.publishedAt ?? event.createdAt,
+      scheduled_for:end, precision:exact ? 'exact' : 'by', url:source.url, text:source.originalText,
+      scope:info?.scopeLabel || event.scope || null, plans:info?.audienceZh || info?.exceptionsZh || null,
+      estimate, start:schedule?.from};
+  }
+  const feed = parseAnnouncement(id, {latest, scheduled_reset:next}, old, now);
+  const schedule = feed.scheduled;
+  if (schedule?.precision === 'by' && next.estimate) {
+    const from = announcementEpoch(next.estimate.from, epochMs);
+    const through = announcementEpoch(next.estimate.through, epochMs);
+    if (from && from < through && through <= schedule.at && (!next.start || from >= Date.parse(next.start))) {
+      schedule.estimateAt = from;
+      schedule.estimateThrough = through;
+      schedule.scenarioEligible = id === 'codex' && announcementEpoch(next.announced_at, epochMs) != null && scenarioEligible(next);
+    }
+  }
+  return {...feed, revision:data.revision};
+}
+
 const NEWS_PAUSE = 4 * 60_000;
 
 /**
@@ -115,31 +155,55 @@ const NEWS_PAUSE = 4 * 60_000;
 export async function readAnnouncements(previous, askedAt = 0, now = Date.now()) {
   if (process.env.QUOTAGLASS_DISABLE_RESET_FEED === '1') return { announcements: {}, announcedAt: 0 };
   const kept = old => ({
+    ...(old?.revision ? {revision:old.revision} : {}),
     latest: old?.latest ?? null,
     card: old?.card?.expiresAt > now ? old.card : null,
     scheduled: old?.scheduled?.at > now ? {...old.scheduled, precision:old.scheduled.precision??'unknown',
       scenarioEligible:(old.scheduled.precision==='exact'||old.scheduled.precision==='by'&&Number.isFinite(old.scheduled.estimateAt)&&old.scheduled.estimateAt<old.scheduled.at)&&old.scheduled.scenarioEligible===true,
       estimateAt:old.scheduled.precision==='by'&&Number.isFinite(old.scheduled.estimateAt)&&old.scheduled.estimateAt<old.scheduled.at?old.scheduled.estimateAt:null} : undefined,
   });
-  const legacy=Object.values(previous??{}).some(x=>x?.scheduled?.at>now&&!x.scheduled.precision);
+  const legacy=previous?.codex?.scheduled && !previous.codex.revision || Object.values(previous??{}).some(x=>x?.scheduled?.at>now&&!x.scheduled.precision);
   const isRecent = !legacy && askedAt <= now && now - askedAt < NEWS_PAUSE;
-  const read = async ([id, { url }]) => {
+  const signal = isRecent ? null : AbortSignal.timeout(4000);
+  const json = async url => {
+    const response = await fetch(url, {signal, redirect:'error'});
+    if (!response.ok) throw Error();
+    return response.json();
+  };
+  const forecast = !isRecent && json('https://codex-reset.com/api/forecast').catch(() => null);
+  const read = async id => {
     const old = previous?.[id];
     if (isRecent) {
       // Nobody withdrew anything: a page that promised no reset still promises none.
       return [id, { ...kept(old), ...(old?.scheduled === null ? { scheduled: null } : {}) }];
     }
     try {
-      // The quota waits for this, so a slow page is left for the next time.
-      const response = await fetch(url, { signal: AbortSignal.timeout(3000), redirect: 'error' });
-      if (!response.ok) throw Error();
-      return [id, parseAnnouncement(id, await response.json(), old, now)];
+      const base = 'https://aihot.news/api/v1/' + id + '-resets/';
+      const status = await json(base + 'status');
+      if (status.product !== id || !status.revision) throw Error();
+      const feed = status.revision === old?.revision
+        ? kept(old)
+        : recentFeed(id, await json(base + 'recent'), old, now);
+      feed.scheduled ??= null;
+      const schedule = feed.scheduled;
+      if (schedule) {
+        schedule.checkedAt = now;
+        if (id === 'codex') {
+          const check = await forecast;
+          schedule.allowed ??= schedule.scenarioEligible;
+          schedule.scenarioEligible = schedule.allowed && check?.mode === 'announced' &&
+            check.official_signal?.url === schedule.url;
+        }
+      }
+      return [id, feed];
     } catch {
-      return [id, kept(old)];
+      const feed = kept(old);
+      if (feed.scheduled?.allowed != null) feed.scheduled.scenarioEligible = false;
+      return [id, feed];
     }
   };
   return {
-    announcements: Object.fromEntries(await Promise.all(Object.entries(SOURCES).map(read))),
+    announcements: Object.fromEntries(await Promise.all(Object.keys(SOURCES).map(read))),
     announcedAt: isRecent ? askedAt : now,
   };
 }
@@ -216,7 +280,7 @@ export function detectEvents({ providers, announcements, baseline, events = [], 
       } else if (latest && old.seen !== undefined && latest.id !== old.seen && latest.at > now - 2 * DAY && !justReset) {
         add(latest.type === 'banked' ? 'card-announced' : 'announcement', { expiresAt: latest.expiresAt ?? null });
       } else if (scheduled && scheduled.at !== old.scheduled) {
-        add('scheduled', { resetAt: scheduled.at, schedulePrecision: scheduled.precision??'unknown', scheduleEstimate: scheduled.estimateAt??null, ...budget });
+        add('scheduled', { resetAt: scheduled.at, schedulePrecision: scheduled.precision??'unknown', scheduleEstimate: scheduled.estimateAt??null, ...(scheduled.estimateThrough ? {scheduleEstimateThrough:scheduled.estimateThrough}:{}), ...budget });
       } else if (!retired && old.scheduled && old.scheduled < now - HOUR / 2) {
         if(old.schedulePrecision==='exact') add('schedule-missed', { resetAt: old.scheduled, schedulePrecision:'exact', ...budget });
         delete current.scheduled; delete current.schedulePrecision;

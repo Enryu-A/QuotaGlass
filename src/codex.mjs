@@ -83,7 +83,8 @@ export function askCodexQuota(executable,directory,{timeout=TIMEOUT,start=spawn}
   let child;
   try{child=start(executable,['app-server','--listen','stdio://'],{cwd:directory,stdio:['pipe','pipe','ignore']});}
   catch{resolve(null);return;}
-  let finished=false,phase=1,total=0,pending=Buffer.alloc(0);
+  let finished=false,phase=1,total=0;
+  const pending=[];
   const finish=value=>{
    if(finished)return;
    finished=true;clearTimeout(deadline);
@@ -99,9 +100,11 @@ export function askCodexQuota(executable,directory,{timeout=TIMEOUT,start=spawn}
   child.stdout.on('data',chunk=>{
    if(finished)return;
    total+=chunk.length;if(total>MAX_REPLY){finish(null);return;}
-   pending=Buffer.concat([pending,chunk]);
-   for(let i;(i=pending.indexOf(10))>=0;){
-    const line=pending.subarray(0,i);pending=pending.subarray(i+1);
+   for(let i;(i=chunk.indexOf(10))>=0;){
+    const end=chunk.subarray(0,i);
+    const line=pending.length?Buffer.concat([...pending,end]):end;
+    pending.length=0;
+    chunk=chunk.subarray(i+1);
     let message;try{message=JSON.parse(line.toString('utf8'));}catch{continue;}
     if(message?.id!==phase)continue;
     if(message.error!=null||!object(message.result)){finish(null);return;}
@@ -110,6 +113,7 @@ export function askCodexQuota(executable,directory,{timeout=TIMEOUT,start=spawn}
      send({jsonrpc:'2.0',id:2,method:'account/rateLimits/read',params:{}});
     }else{finish(message.result);return;}
    }
+   if(chunk.length)pending.push(chunk);
   });
   send({jsonrpc:'2.0',id:1,method:'initialize',params:{clientInfo:{name:'quotaglass',title:'QuotaGlass',version:'1'},capabilities:{experimentalApi:true}}});
  });

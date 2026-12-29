@@ -741,8 +741,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         menu.addItem(.separator())
         let newsMenu = NSMenu()
         for (title, page) in [
-            ("Codex", "https://codex-resets.com/zh-CN"), ("Claude", "https://claude-reset.com/"),
-            ("Antigravity", "https://antigravity-resets.com/"),
+            ("Codex", "https://codex-reset.com/zh/"), ("Claude", "https://aihot.news/claude-reset"),
+            ("Antigravity", "https://aihot.news/antigravity-reset"),
         ] {
             let entry = newsMenu.addItem(withTitle: title, action: #selector(openPage), keyEquivalent: "")
             entry.target = self

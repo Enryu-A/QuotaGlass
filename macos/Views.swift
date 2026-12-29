@@ -32,16 +32,20 @@ private func text(
 
 /// A name on the left and its value on the right; a long name gives way.
 /// `isClose` puts the value right after its name.
-private func pair(_ name: String, _ value: String, in rect: NSRect, weight: NSFont.Weight = .medium, isClose: Bool = false) {
-    if isClose, !value.isEmpty {
-        let used = text(name, in: rect, size: 13.5, weight: weight, opacity: 0.86) + 10
+private func pair(_ name: String, _ value: String, in rect: NSRect, weight: NSFont.Weight = .medium, valueOffset: Double? = nil) {
+    if let used = valueOffset, !value.isEmpty {
+        let title = NSRect(x: rect.minX, y: rect.minY, width: used - 7, height: rect.height)
+        text(name, in: title, size: 13.5, weight: weight, opacity: 0.86)
         text(value, in: NSRect(x: rect.minX + used, y: rect.minY, width: rect.width - used, height: rect.height), size: Lettering.size(of: value), weight: .bold, beside: 13.5)
         return
     }
-    let used = value.isEmpty ? 0 : text(value, in: rect, size: Lettering.size(of: value), weight: .bold, side: .right, beside: 13.5) + 8
+    let measured = Lettering.line(value, size: Lettering.size(of: value), weight: .bold, color: .paper).size().width
+    let needed = Lettering.line(name, size: 13.5, weight: weight, color: .paper).size().width
+    let factor = value.isEmpty ? 1 : min(1, max(0.85, (rect.width - 9) / (needed + measured)))
+    let used = value.isEmpty ? 0 : text(value, in: rect, size: Lettering.size(of: value) * factor, weight: .bold, side: .right, beside: 13.5) + 8
     text(
-        name, in: NSRect(x: rect.minX, y: rect.minY, width: rect.width - used, height: rect.height), size: 13.5, weight: weight,
-        opacity: value.isEmpty ? 1 : 0.86
+        name, in: NSRect(x: rect.minX, y: rect.minY, width: max(0, rect.width - used), height: rect.height), size: 13.5 * factor, weight: weight,
+        opacity: value.isEmpty ? 1 : 0.86, beside: 13.5
     )
 }
 
@@ -63,7 +67,7 @@ private struct Words {
         self.lit = lit
         let tint = Tint.of(provider)
         let rows: [Row] = text.enumerated().map { index, row in
-            let color = (index == text.count - 1 ? tint : tint.inner).color(0.5).paler(lit ? 0.55 : 0)
+            let color = (index == text.count - 1 ? tint : tint.inner).color(0.6).paler(lit ? 0.5 : 0)
             return (color, row.title, row.value, row.caption, row.isLow)
         }
         let full = Self.measure(rows, size: 13.5)
@@ -71,13 +75,18 @@ private struct Words {
         let size = full.width > limit ? max(11.5, 13.5 * limit / full.width) : 13.5
         let (lines, titles, values, plain) = size < 13.5 ? Self.measure(rows, size: size) : full
         let gap = Self.gap
-        width = plain
+        width = min(plain, limit)
         // Room around the words for their shadow.
         let margin = Self.margin
+        let fit = plain > limit ? limit / plain : 1
         image = NSImage(
             size: NSSize(width: width + margin * 2, height: Spot.row * Double(rows.count) + margin * 2), flipped: true
         ) { _ in
             withShadow {
+                if fit < 1, let context = NSGraphicsContext.current?.cgContext {
+                    context.translateBy(x: margin * (1 - fit), y: 0)
+                    context.scaleBy(x: fit, y: 1)
+                }
                 for (index, line) in lines.enumerated() {
                     let middle = margin + Spot.row * (Double(index) + 0.5)
                     func draw(_ text: NSAttributedString, at x: Double) {
@@ -92,7 +101,7 @@ private struct Words {
         }
     }
 
-    private static let gap = 8.0
+    private static let gap = 6.5
 
     private typealias Line = (NSAttributedString, NSAttributedString, NSAttributedString)
 
@@ -102,7 +111,7 @@ private struct Words {
         func line(_ string: String, _ weight: NSFont.Weight, _ color: NSColor, size: Double = size) -> NSAttributedString {
             Lettering.line(string, size: size, weight: weight, color: color)
         }
-        let lines = rows.map { (line($0.title, .bold, $0.color), line($0.value, .bold, $0.isLow ? .lowText : .paper, size: Lettering.size(of: $0.value, beside: size)), line($0.caption, .medium, .paper.withAlphaComponent(0.76))) }
+        let lines = rows.map { (line($0.title, .bold, $0.color), line($0.value, .bold, $0.isLow ? .lowText : .paper, size: Lettering.size(of: $0.value, beside: size)), line($0.caption, .medium, .paper.withAlphaComponent(0.87))) }
         let titles = lines.map { $0.0.size().width }.max() ?? 0, values = lines.map { $0.1.size().width }.max() ?? 0
         let captions = lines.map { $0.2.size().width }.max() ?? 0
         return (
@@ -596,7 +605,7 @@ final class PanelView: NSView {
         var isWhole = isArranging
         for dial in dials {
             let id = dial.provider, isHeld = hold?.isDragging == true && hold?.id == id
-            let focus = ease("focus " + id, from: 1, to: isClock || expanded == nil || expanded == id ? 1 : 0.86, speed: 16, seconds)
+            let focus = ease("focus " + id, from: 1, to: isClock || expanded == nil || expanded == id ? 1 : 0.93, speed: 16, seconds)
             // In one provider's light, the others' stay back a little, the same open and closed.
             let isBack = !isClock && (lit ?? expanded ?? id) != id
             let glow = ease("glow " + id, from: isBack ? 0.86 : 1, to: isBack ? 0.86 : 1, speed: 16, seconds)
@@ -876,7 +885,7 @@ final class PanelView: NSView {
     private func draw(_ dial: Dial, in outdated: NSRect, time: Double) {
         let id = dial.provider, area = dialArea(id), wordsRect = wordsArea(id)
         guard outdated.intersects(area) || outdated.intersects(wordsRect), let spot = spot(id) else { return }
-        let alpha = (dial.isStale ? 0.6 : 1) * (springs["focus " + id]?.value ?? 1)
+        let alpha = (dial.isStale ? 0.69 : 1) * (springs["focus " + id]?.value ?? 1)
         let center = NSPoint(x: spot.x, y: spot.y), scale = spot.scale * (1 + 0.03 * (springs["lift " + id]?.value ?? 0))
         let context = NSGraphicsContext.current?.cgContext
 
@@ -919,7 +928,7 @@ final class PanelView: NSView {
             if spot.figureAlpha > 0.01 {
                 let value = value(dial.tightest)
                 // Inside a second ring there is less room, and least for three digits.
-                let fitting = dial.hands.count < 2 ? 1.07 : value.count > 3 ? 0.8 : 0.97
+                let fitting = value.count > 3 ? 0.82 : dial.hands.count < 2 ? 1.03 : 0.99
                 figure(
                     value, center: NSPoint(x: center.x, y: center.y + spot.figureY * scale),
                     size: spot.figureSize * scale * fitting, color: !isClock && isLow(dial.tightest) ? .lowText : .paper,
@@ -955,8 +964,8 @@ final class PanelView: NSView {
         guard opacity > 0.01 else { return }
         let entries = resetSchedule(readings)
         guard !entries.isEmpty else { return }
-        let center = stage - 14
-        let divider = center - 12
+        let center = stage - 13
+        let divider = center - 12.5
         let row = NSRect(x: 18, y: center-7, width: size.width-36, height: 14)
         guard let layout = ResetFooterLayout.fit(entries, width: row.width, measure: { value, size in
             Lettering.line(value, size: size, weight: .medium, color: .paper).size().width
@@ -966,19 +975,19 @@ final class PanelView: NSView {
         rule.move(to: NSPoint(x: Metrics.margin, y: divider))
         rule.line(to: NSPoint(x: size.width - Metrics.margin, y: divider))
         rule.lineWidth = 0.5
-        NSColor.paper.withAlphaComponent(0.16 * opacity).setStroke(); rule.stroke()
+        NSColor.paper.withAlphaComponent(0.22 * opacity).setStroke(); rule.stroke()
         text(layout.label, in: NSRect(x: x, y: row.minY, width: layout.labelWidth, height: row.height),
-             size: layout.labelSize, color: NSColor(srgbRed: 0.66, green: 0.77, blue: 0.94, alpha: 1),
-             opacity: 0.88 * opacity, beside: layout.itemSize)
+             size: layout.labelSize, color: NSColor(srgbRed: 0.86, green: 0.91, blue: 1, alpha: 1),
+             opacity: 0.96 * opacity, beside: layout.itemSize)
         var left = x + layout.labelWidth + layout.gap
         for (i, item) in layout.items.enumerated() {
             if i > 0 {
                 let center = left - layout.gap / 2
                 let separator = NSBezierPath()
-                separator.move(to: NSPoint(x: center, y: row.midY - 3))
-                separator.line(to: NSPoint(x: center, y: row.midY + 3))
+                separator.move(to: NSPoint(x: center, y: row.midY - 4))
+                separator.line(to: NSPoint(x: center, y: row.midY + 4))
                 separator.lineWidth = 0.7
-                NSColor.paper.withAlphaComponent(0.35 * opacity).setStroke(); separator.stroke()
+                NSColor.paper.withAlphaComponent(0.48 * opacity).setStroke(); separator.stroke()
             }
             let w = layout.itemWidths[i]
             text(item, in: NSRect(x: left, y: row.minY, width: w, height: row.height), size: layout.itemSize, opacity: 0.94 * opacity)
@@ -992,7 +1001,7 @@ final class PanelView: NSView {
         guard shown > 0.01 else { return }
         for (index, choice) in choices.enumerated() {
             let center = dot(index), chosen = springs["dot \(choice)"]?.value ?? 0, side = 5 + 0.8 * chosen
-            NSColor.paper.withAlphaComponent((0.35 + 0.6 * chosen) * shown).setFill()
+            NSColor.paper.withAlphaComponent((0.43 + 0.53 * chosen) * shown).setFill()
             NSBezierPath(ovalIn: NSRect(x: center.x - side / 2, y: center.y - side / 2, width: side, height: side)).fill()
         }
     }
@@ -1006,7 +1015,7 @@ final class PanelView: NSView {
 
     private static func detailMark(_ symbol: String) -> NSImage? {
         NSImage(systemSymbolName: symbol, accessibilityDescription: nil)?
-            .withSymbolConfiguration(.init(pointSize: 13, weight: .semibold).applying(.init(paletteColors: [.paper])))
+            .withSymbolConfiguration(.init(pointSize: 13.5, weight: .medium).applying(.init(paletteColors: [.paper])))
     }
 
     private static let refreshMark = detailMark("arrow.clockwise")
@@ -1015,13 +1024,13 @@ final class PanelView: NSView {
     private func mark(_ image: NSImage, in button: NSRect) {
         let place = NSRect(x: button.midX - image.size.width / 2, y: button.midY - image.size.height / 2,
                            width: image.size.width, height: image.size.height)
-        image.draw(in: place, from: .zero, operation: .sourceOver, fraction: 0.9, respectFlipped: true, hints: nil)
+        image.draw(in: place, from: .zero, operation: .sourceOver, fraction: 0.96, respectFlipped: true, hints: nil)
     }
 
     private func draw(_ reading: Reading, now: Double) {
         let left = Metrics.margin, width = openWidth - left * 2
         var row = NSRect(x: left, y: stage + 2, width: width, height: Metrics.detailHeader - 2)
-        NSColor.paper.withAlphaComponent(0.18).setFill()
+        NSColor.paper.withAlphaComponent(0.24).setFill()
         NSRect(x: left, y: stage, width: width, height: 0.5).fill()
         let status = model.asked ? "正在更新" : updatedText(model.snapshot, provider: reading.id, now: now)
         let titleWidth = Lettering.line(reading.name, size: 15, weight: .bold, color: .paper).size().width
@@ -1033,7 +1042,7 @@ final class PanelView: NSView {
             // baseline rather than floating between two different centers.
             let fitted = max(11.5, min(12, 12 * heading.statusWidth / max(1, statusWidth)))
             text(status, in: NSRect(x: left + heading.statusOffset, y: row.minY, width: heading.statusWidth, height: row.height),
-                 size: fitted, side: .right, opacity: 0.80, beside: 15)
+                 size: fitted, side: .right, opacity: 0.88, beside: 15)
         }
         for (key, button) in [("refresh", refreshButton), ("more", moreButton)] {
             NSColor.paper.withAlphaComponent(0.16 * (springs["over " + key]?.value ?? 0)).setFill()
@@ -1085,6 +1094,10 @@ final class PanelView: NSView {
             titles: windows.map { width($0.name, 13.5, .bold) },
             values: windows.map { width(percent($0.remaining), Lettering.size(of: percent($0.remaining)), .bold) },
             captions: windows.map { width(resetCaption($0), 13.5, .medium) })
+        let noteOffset = lines.compactMap { line -> Double? in
+            guard case .note(let name, let value) = line, !value.isEmpty else { return nil }
+            return ceil(width(name, 13.5, .medium)) + 9
+        }.max()
         var row = first
         for line in lines {
             switch line {
@@ -1092,7 +1105,7 @@ final class PanelView: NSView {
                 if let columns {
                     let tint = Tint.of(provider), title = (quota.durationMinutes ?? 0) >= 10080 ? tint : tint.inner
                     text(quota.name, in: NSRect(x: row.minX, y: row.minY, width: columns.titleWidth, height: row.height),
-                         size: 13.5, weight: .bold, color: title.color(0.5))
+                         size: 13.5, weight: .bold, color: title.color(0.66))
                     let value = percent(quota.remaining)
                     text(value, in: NSRect(x: row.minX + columns.valueOffset, y: row.minY, width: columns.valueWidth, height: row.height),
                          size: Lettering.size(of: value), weight: .bold, side: .right,
@@ -1100,10 +1113,12 @@ final class PanelView: NSView {
                     let caption = resetCaption(quota)
                     let fitted = max(11.5, min(13.5, 13.5 * columns.captionWidth / max(1, width(caption, 13.5, .medium))))
                     text(caption, in: NSRect(x: row.minX + columns.captionOffset, y: row.minY, width: columns.captionWidth, height: row.height),
-                         size: fitted, side: Metrics.isWide(openWidth) ? .left : .right, opacity: 0.86, beside: 13.5)
+                         size: fitted, side: Metrics.isWide(openWidth) ? .left : .right, opacity: 0.91, beside: 13.5)
                 }
             case .group(let name): pair(name, "", in: row, weight: .semibold)
-            case .note(let title, let value): pair(title, value, in: row, isClose: Metrics.isWide(openWidth))
+            case .note(let title, let value):
+                let offset = noteOffset.flatMap { $0 + width(value, Lettering.size(of: value), .bold) <= row.width ? $0 : nil }
+                pair(title, value, in: row, valueOffset: Metrics.isWide(openWidth) ? offset : nil)
             }
             row.origin.y += Metrics.line
         }

@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import {PassThrough} from 'node:stream';
 import {spawn,spawnSync} from 'node:child_process';
 import {accountQuota,accountBanked,askCodexQuota,desktopCandidates,readCodexAccount} from '../src/codex.mjs';
 
@@ -78,6 +79,20 @@ test('parallel refreshes claim one attempt before asking the official app',async
  assert.ok(results.some(x=>x.windows[0]?.remaining===98));
  assert.equal((await readCodexAccount(now+1,0,options)).windows[0].remaining,98);
  assert.equal(calls,1);
+});
+
+test('quota replies survive arbitrary byte boundaries including split UTF-8',async()=>{
+ const result={...reply(1),label:'额度'};
+ const bytes=Buffer.from('{"id":1,"result":{}}\n'+JSON.stringify({id:2,result})+'\n');
+ for(const size of [1,7,64,bytes.length]){
+  const start=()=>{
+   const child=new PassThrough();
+   child.stdout=new PassThrough();child.stdin=new PassThrough();child.kill=()=>child.destroy();
+   queueMicrotask(()=>{for(let i=0;i<bytes.length;i+=size)child.stdout.write(bytes.subarray(i,i+size));});
+   return child;
+  };
+  assert.deepEqual(await askCodexQuota('/ignored','.',{start}),result);
+ }
 });
 
 test('the stdio contract sends only initialize, initialized and account/rateLimits/read; fails closed',async t=>{

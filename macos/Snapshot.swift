@@ -58,6 +58,7 @@ struct Provider: Decodable, Identifiable {
     var scheduledReset: Double?
     var scheduledResetPrecision: String?
     var scheduledResetEstimate: Double?
+    var scheduledResetEstimateThrough: Double?
     var announcementScenario: AnnouncementScenario?
     var suggestion: Suggestion?
 }
@@ -99,7 +100,7 @@ extension Provider {
         let state = selected.isEmpty ? "unavailable" : status == "stale" || selected.contains { $0.resetAt <= now || ($0.observedAt ?? 0) > now || now - ($0.observedAt ?? 0) >= 15*60000 } ? "stale" : status
         return Provider(id: id, name: name, status: state, windows: selected, bankPlan: bankPlan, publicCard: publicCard,
                         scheduledReset: scheduledReset, scheduledResetPrecision: scheduledResetPrecision,
-                        scheduledResetEstimate: scheduledResetEstimate, announcementScenario: announcementScenario, suggestion: unchanged ? suggestion : nil)
+                        scheduledResetEstimate: scheduledResetEstimate, scheduledResetEstimateThrough: scheduledResetEstimateThrough, announcementScenario: announcementScenario, suggestion: unchanged ? suggestion : nil)
     }
 }
 
@@ -132,6 +133,7 @@ struct QuotaEvent: Decodable, Identifiable {
     var resetAt: Double?
     var schedulePrecision: String?
     var scheduleEstimate: Double?
+    var scheduleEstimateThrough: Double?
     var left: Double?
     var runsOutAt: Double?
     // Optional for old snapshots: an unidentifiable queued risk must not be replayed.
@@ -160,7 +162,7 @@ struct QuotaEvent: Decodable, Identifiable {
             if schedulePrecision == "exact", let at = resetAt, at.isFinite, at > now {
                 return "\(name) 预计 \(countdown(at, now: now))重置"
             }
-            return "\(name) 重置预告：" + (scheduleText(resetAt, precision: schedulePrecision, estimate: scheduleEstimate, now: now) ?? "时间未定")
+            return "\(name) 重置预告：" + (scheduleText(resetAt, precision: schedulePrecision, estimate: scheduleEstimate, through: scheduleEstimateThrough, now: now) ?? "时间未定")
         case "schedule-missed": return "预告的重置还没到账"
         case "schedule-cancelled": return "重置预告取消了"
         case "depleting": return durationMinutes == 10080 ? "\(name) 周额预计不足" : "\(name) 预计提前用完"
@@ -202,7 +204,7 @@ struct QuotaEvent: Decodable, Identifiable {
             if schedulePrecision == "exact", let at = resetAt, at.isFinite, at > now {
                 return "\(name) 预计 \(countdown(at, now: now))重置"
             }
-            return "\(name) 重置预告：" + (scheduleText(resetAt, precision: schedulePrecision, estimate: scheduleEstimate, now: now) ?? "时间未定")
+            return "\(name) 重置预告：" + (scheduleText(resetAt, precision: schedulePrecision, estimate: scheduleEstimate, through: scheduleEstimateThrough, now: now) ?? "时间未定")
         case "schedule-missed": return "\(name) 预告的重置还没到"
         case "schedule-cancelled": return "\(name) 的重置预告取消了"
         case "depleting":
@@ -267,7 +269,7 @@ struct Snapshot: Decodable {
             guard let reset = event.resetAt, reset.isFinite, reset > now else { return nil }
             if event.provider == "codex" {
                 guard let provider, provider.scheduledReset == reset, provider.announcementScenario?.superseded != true,
-                      !(provider.announcementScenario?.estimated == true && provider.announcementScenario!.at <= now) else {return nil}
+                      !(provider.announcementScenario?.estimated == true && (provider.scheduledResetEstimateThrough ?? provider.announcementScenario!.at) <= now) else {return nil}
             }
             return event
         case "card-expiring":
@@ -548,9 +550,9 @@ struct Reading: Identifiable {
             }
         }
         if provider.announcementScenario?.superseded != true,
-           !(provider.announcementScenario?.estimated == true && provider.announcementScenario!.at <= now),
+           !(provider.announcementScenario?.estimated == true && (provider.scheduledResetEstimateThrough ?? provider.announcementScenario!.at) <= now),
            let text = scheduleText(provider.scheduledReset, precision: provider.scheduledResetPrecision,
-                                   estimate: provider.scheduledResetEstimate, now: now) {
+                                   estimate: provider.scheduledResetEstimate, through: provider.scheduledResetEstimateThrough, now: now) {
             lines.append(.note("预计重置", text))
             if let w = live.first(where: { $0.durationMinutes == 10080 }) {
                 if conditionalHorizon(provider,window:w,now:now) == nil { lines.append(.note("常规重置", resetClock(w.resetAt, now: now))) }
@@ -607,16 +609,22 @@ func resetClock(_ ms: Double, now: Double, calendar: Calendar = .current) -> Str
 }
 
 /// A deadline or inferred clock is not an exact appointment.
-func scheduleText(_ at: Double?, precision: String?, estimate: Double?, now: Double,
+func scheduleText(_ at: Double?, precision: String?, estimate: Double?, through: Double? = nil, now: Double,
                   calendar: Calendar = .current) -> String? {
     guard let at, at.isFinite, at > now else { return nil }
     switch precision {
     case "exact": return resetClock(at, now: now, calendar: calendar)
     case "by":
+        if let estimate, let through, estimate < through, through <= at {
+            guard through > now else { return nil }
+            let start = resetClock(estimate, now: now, calendar: calendar)
+            let end = resetClock(through, now: estimate, calendar: calendar)
+            return start + "–" + end + "（推算）"
+        }
         if let estimate, estimate.isFinite, estimate > now, estimate <= at {
             return resetClock(estimate, now: now, calendar: calendar) + "（推算）"
         }
-        return resetClock(at, now: now, calendar: calendar) + "前"
+        return "最晚" + resetClock(at, now: now, calendar: calendar)
     default: return "时间未定"
     }
 }
@@ -724,10 +732,10 @@ func clockHands(_ date: Date) -> [(share: Double, text: String)] {
 enum Metrics {
     static let radius = 29.0
     static let margin = 22.0
-    static let gap = 28.0
-    static let detailHeader = 36.0
-    static let line = 23.0
-    static let detailBottom = 13.0
+    static let gap = 18.0
+    static let detailHeader = 39.0
+    static let line = 24.0
+    static let detailBottom = 15.0
     static let failure = 28.0
 
     /// Next to each other if there is room for it.

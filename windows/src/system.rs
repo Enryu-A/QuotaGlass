@@ -49,6 +49,10 @@ fn fetch_https(host: &str, path: &str, redirect_policy: u32) -> Option<(Vec<u8>,
             connection.0, w!("GET"), wide(path).as_ptr(), null(), null(), null(), WINHTTP_FLAG_SECURE,
         ))?;
         WinHttpSetOption(request.0, WINHTTP_OPTION_REDIRECT_POLICY, (&raw const redirect_policy).cast(), 4);
+        if host == "aihot.news" {
+            let gzip = WINHTTP_DECOMPRESSION_FLAG_GZIP;
+            WinHttpSetOption(request.0, WINHTTP_OPTION_DECOMPRESSION, (&raw const gzip).cast(), 4);
+        }
         if WinHttpSendRequest(request.0, null(), 0, null(), 0, 0, 0) == 0 || WinHttpReceiveResponse(request.0, null_mut()) == 0 {
             return None;
         }

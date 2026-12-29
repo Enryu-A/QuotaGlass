@@ -102,7 +102,7 @@ export function dailyPace(w, old, history, now, scenario, live) {
    Math.abs(x.resetAt-w.resetAt)<=120000&&finite(x.observedAt)&&x.observedAt>=dayStart&&x.observedAt<w.observedAt&&
    finite(x.used)&&x.used>=0&&x.used<=100).sort((a,b)=>a.observedAt-b.observedAt);
  let begin=0;for(let i=1;i<samples.length;i++)if(samples[i].used<samples[i-1].used)begin=i;
- if(samples.at(-1)?.used>100-w.remaining)begin=samples.length;
+ if(samples.at(-1)?.used>w.used)begin=samples.length;
  const observed=samples[begin];
  const anchorAt=observed?.observedAt??w.observedAt;
  const anchorRemaining=observed?100-observed.used:w.remaining;
@@ -133,7 +133,6 @@ export function enrichProviders(providers,previous,history,now){return providers
  const bank=p.id==='codex'&&what.status==='live'?bankedPlan(what.windows.find(w=>w.durationMinutes===10080),what.banked,history,now):null;
  return {...what,windows:providerPlan(what.windows,history,now),bankPlan:bank};
 });}
-export function duration(ms){if(!finite(ms)||ms<0)return '—';const m=Math.max(0,Math.round(ms/60000));if(m<60)return `${m}m`;const h=Math.floor(m/60);return h<24?`${h}h ${m%60}m`:`${Math.floor(h/24)}d ${h%24}h`;}
 // Nobody redeems a credit asleep, and little is used overnight: wait for morning, or go the evening before if that is too late.
 function wakingTime(t,latest,now){
  const d=new Date(t);if(d.getHours()>=8)return t;

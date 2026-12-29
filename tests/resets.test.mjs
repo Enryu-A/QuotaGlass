@@ -92,20 +92,23 @@ test('the reset pages are asked once for refreshes that follow each other, and a
   globalThis.fetch = async url => {
     asked.push(url);
     if (!url.includes('codex')) throw Error('offline');
-    return { ok: true, json: async () => ({ latest: post }) };
+    const data = url.endsWith('/recent') ? {revision:'v1',events:[
+      {id:'1',type:'direct_reset',status:'confirmed',createdAt:post.announced_at,posts:[post]}
+    ]} : {product:'codex',revision:'v1'};
+    return { ok: true, json: async () => data };
   };
   const promise = { at: now + 3600000, url: 'https://x.com/antigravity/status/2' };
   const first = await readAnnouncements({ antigravity: { latest: null, card: null, scheduled: promise } }, undefined, now);
-  assert.equal(asked.length, 3);
+  assert.equal(asked.length, 5);
   assert.equal(first.announcedAt, now);
   assert.equal(first.announcements.codex.latest.id, '1');
   assert.deepEqual(first.announcements.antigravity.scheduled, {...promise,precision:'unknown',scenarioEligible:false,estimateAt:null});
   assert.equal(first.announcements.claude.scheduled, undefined);
   const second = await readAnnouncements(first.announcements, first.announcedAt, now + 8000);
   assert.deepEqual(second, first);
-  assert.equal(asked.length, 3);
+  assert.equal(asked.length, 5);
   assert.equal((await readAnnouncements(second.announcements, second.announcedAt, now + 300000)).announcedAt, now + 300000);
-  assert.equal(asked.length, 6);
+  assert.equal(asked.length, 9);
 });
 
 test('reset notices require a fresh individual window even when provider is marked live', () => {
@@ -181,4 +184,37 @@ test('credit state waits for a fresh account reading without losing reset attrib
  state=read(state,[account([sample(94,now-20*minute),short],2)],now+7);
  assert.deepEqual(state.events.map(e=>e.kind),['card','card-added','card-added']);
  assert.equal(state.baseline.codex.cards,2);
+});
+
+test('Codex date-only post retains the estimate range separately from the Pacific deadline', async t => {
+  const {readAnnouncements} = await import('../src/resets.mjs');
+  const now = Date.parse('2026-12-29T19:48:00+08:00');
+  const url = 'https://x.com/thsottiaux/status/2137714741552595054';
+  const event = {status:'announced',type:'direct_reset',createdAt:'2026-12-29T08:58:05+08:00',
+    posts:[{url, originalText:'We will reset again tomorrow'}],
+    schedule:{precision:'date',from:'2026-12-29T16:00:00+08:00',through:'2026-12-30T16:00:00+08:00'},
+    estimate:{from:'2026-12-30T08:00:00+08:00',through:'2026-12-30T13:30:00+08:00'}};
+  const real=globalThis.fetch;
+  t.after(()=>{globalThis.fetch=real;});
+  let match=true, reads=0;
+  globalThis.fetch=async endpoint=>{
+    if(!endpoint.includes('codex')) throw Error('offline');
+    const data=endpoint.endsWith('/forecast') ? {mode:'announced',official_signal:{url:match?url:null}}
+      : endpoint.endsWith('/status') ? {product:'codex',revision:'a'}
+      : {revision:'a',events:[event]};
+    if(endpoint.endsWith('/recent')) reads++;
+    return {ok:true,json:async()=>data};
+  };
+  let state=await readAnnouncements({},0,now);
+  const schedule=state.announcements.codex.scheduled;
+  assert.equal(schedule.estimateAt,Date.parse('2026-12-30T00:00Z'));
+  assert.equal(schedule.estimateThrough,Date.parse('2026-12-30T05:30Z'));
+  assert.equal(schedule.at,Date.parse('2026-12-30T08:00Z'));
+  assert.equal(schedule.scenarioEligible,true);
+  for (const allowed of [false,true]) {
+    match=allowed;
+    state=await readAnnouncements(state.announcements,state.announcedAt,state.announcedAt+300000);
+    assert.equal(state.announcements.codex.scheduled.scenarioEligible,allowed);
+  }
+  assert.equal(reads,1);
 });

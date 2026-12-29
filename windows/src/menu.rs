@@ -30,7 +30,7 @@ const TEXT: [f64; 3] = [0.91, 0.94, 0.97];
 const SECONDARY: [f64; 3] = [0.68, 0.73, 0.80];
 const DISABLED: [f64; 3] = [0.52, 0.57, 0.64];
 const MARK: [f64; 3] = [0.72, 0.84, 0.96];
-const HOVER: [f64; 3] = [0.205, 0.237, 0.289];
+const HOVER: [f64; 3] = [0.205, 0.265, 0.355];
 
 thread_local! {
     static ACTIVE: Cell<bool> = const { Cell::new(false) };
@@ -381,8 +381,8 @@ fn root_icon(canvas: &mut Canvas, p: Placement, item: &Item, center: (f64, f64),
     let box_path = [(-6.0, -5.0), (6.0, -5.0), (6.0, 5.0), (-6.0, 5.0), (-6.0, -5.0)];
     match (item.command, item.label.as_str()) {
         (1, _) => {
-            let circle: Vec<_> = (0..=12).map(|n| {
-                let a = (-0.85 + n as f64 / 12.0 * 5.1) as f64;
+            let circle: Vec<_> = (0..=24).map(|n| {
+                let a = (-0.85 + n as f64 / 24.0 * 5.1) as f64;
                 (5.7 * a.cos(), 5.7 * a.sin())
             }).collect();
             draw(&circle); draw(&[(3.0, -6.0), (6.0, -5.0), (6.2, -0.7)]);
@@ -394,7 +394,7 @@ fn root_icon(canvas: &mut Canvas, p: Placement, item: &Item, center: (f64, f64),
         }
         (_, "布局") => { draw(&box_path); draw(&[(-1.5, -5.0), (-1.5, 5.0)]); draw(&[(-1.5, 0.0), (6.0, 0.0)]); }
         (_, "外观") => {
-            let circle: Vec<_> = (0..=16).map(|n| { let a = n as f64 / 16.0 * std::f64::consts::TAU; (4.7 * a.cos(), 4.7 * a.sin()) }).collect();
+            let circle: Vec<_> = (0..=32).map(|n| { let a = n as f64 / 32.0 * std::f64::consts::TAU; (4.7 * a.cos(), 4.7 * a.sin()) }).collect();
             draw(&circle);
             draw(&[(0.0, -7.5), (0.0, -5.9)]); draw(&[(0.0, 5.9), (0.0, 7.5)]);
             draw(&[(-7.5, 0.0), (-5.9, 0.0)]); draw(&[(5.9, 0.0), (7.5, 0.0)]);
@@ -464,7 +464,7 @@ fn paint(nav: &Navigation, p: Placement, typeface: &mut Typography, hovered: Hit
             rounded(&mut canvas, p, (PADDING, top + 1.0, p.width - PADDING, bottom - 1.0), 8.0, HOVER);
         }
         let color = if item.enabled { TEXT } else { DISABLED };
-        let icon = if item.enabled { SECONDARY } else { DISABLED };
+        let icon = if !item.enabled { DISABLED } else if selected { MARK } else { SECONDARY };
         if root { root_icon(&mut canvas, p, item, (25.0, y), icon); }
         let x = if root { 44.0 } else { 19.0 };
         let reserved = if item.shortcut.is_empty() { 35.0 } else { 65.0 };
@@ -484,7 +484,7 @@ fn paint(nav: &Navigation, p: Placement, typeface: &mut Typography, hovered: Hit
         // A quiet 2pt proportional indicator, not a second scrollbar window.
         let top = PADDING + page.header() + 3.0;
         let travel = (room - 6.0).max(1.0);
-        let thumb = (travel * room / page.total()).clamp(16.0, travel);
+        let thumb = (travel * room / page.total()).clamp(16.0_f64.min(travel), travel);
         let y = top + (travel - thumb) * nav.cursor().scroll as f64 / max_scroll as f64;
         line(&mut canvas, p, (p.width - 6.0, y), (p.width - 6.0, y + thumb), 2.0, SECONDARY, 0.38);
     }

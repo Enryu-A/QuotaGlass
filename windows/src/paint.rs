@@ -22,8 +22,8 @@ pub const RADIUS: f64 = 29.0;
 /// How much further than a circle's a continuous corner reaches along the edges.
 const REACH: f64 = 1.528665;
 const LINE: f64 = 23.0;
-const HEADER: f64 = 36.0;
-const BOTTOM: f64 = 13.0;
+const HEADER: f64 = 39.0;
+const BOTTOM: f64 = 16.0;
 const SIDE: f64 = 22.0;
 /// Between the two columns of a wide detail.
 const COLUMNS: f64 = 28.0;
@@ -123,7 +123,7 @@ impl Tinge {
             return (mix(DEEP_TOP, DEEP_BOTTOM, down), from + (to - from) * down);
         }
         let ([above, below], shares, more, far) = match self.mood {
-            Mood::Blue => ([[0.075, 0.25, 0.72], [0.045, 0.11, 0.44]], [0.18, 0.30, 0.48], 0.42, 320.0),
+            Mood::Blue => ([[0.065, 0.20, 0.63], [0.045, 0.11, 0.39]], [0.28, 0.54, 0.68], 0.35, 320.0),
             Mood::Sakura => ([[0.46, 0.25, 0.44], [0.24, 0.14, 0.34]], [0.24, 0.36, 0.52], 0.40, 300.0),
             _ => ([[0.13, 0.21, 0.66], [0.07, 0.07, 0.40]], [0.12, 0.22, 0.4], 0.45, 330.0),
         };
@@ -886,7 +886,7 @@ fn glass(
             // The shadow has the shape of the glass and falls a little lower.
             let blur = MARGIN - DROP;
             let share = (0.5 + outline.at(x, y - DROP).0 / (2.0 * blur)).clamp(0.0, 1.0);
-            lay([0.0, 0.0, 0.05], 0.5 * share * share * (3.0 - 2.0 * share) * (1.0 - cover));
+            lay([0.0, 0.0, 0.05], 0.38 * share * share * (3.0 - 2.0 * share) * (1.0 - cover));
         }
         if cover > 0.0 {
             match backdrop {
@@ -899,14 +899,14 @@ fn glass(
             let top_light = (1.0 - y / SHEEN).clamp(0.0, 1.0).powi(2);
             // Mac's sheen disappears into the navy body; the old constant white
             // component made the entire Windows card look cloudy and plastic.
-            let sheen = if is_deep { 0.10 * top_light } else { 0.03 + 0.07 * top_light };
+            let sheen = if is_deep { 0.10 * top_light } else { 0.012 + 0.085 * top_light };
             lay(WHITE, sheen * cover);
             // Light from the upper left, answered at the lower right.
             let facing = nx * -0.55 + ny * -0.84;
             let shine = if facing > 0.0 { 0.3 + 0.7 * facing } else { 0.3 - 0.4 * facing };
-            let bevel = if is_deep { 0.045 } else { 0.14 };
+            let bevel = if is_deep { 0.045 } else { 0.08 };
             lay(WHITE, bevel * turned(inside).powi(4) * shine * cover);
-            let rim = if is_deep { corners(x, y) } else { 0.62 * shine };
+            let rim = if is_deep { corners(x, y) } else { 0.52 * shine };
             lay(WHITE, rim * (1.0 - (inside - 0.6).abs()).max(0.0) * cover);
         }
         pixel
@@ -984,7 +984,7 @@ fn row_size(lines: &[Vec<[String; 3]>], ink: &mut Ink) -> f64 {
     (requested * WORDS / widest).clamp(10.0, requested)
 }
 
-const GAP: f64 = 8.0;
+const GAP: f64 = 6.5;
 /// How wide the small text of a dial may be.
 const WORDS: f64 = 146.0;
 
@@ -1132,7 +1132,7 @@ impl<'a> Pen<'a> {
     fn dye_accent(&mut self, ring_color: [f64; 3], dark_on_light: bool) {
         if let Some(p) = self.prints.last_mut() {
             p.4 = if self.ink.style.color == 0 {
-                mix(ring_color, WHITE, 0.28)
+                mix(ring_color, WHITE, 0.35)
             } else if dark_on_light {
                 mix(ring_color, self.ink.style.foreground(WHITE), 0.48)
             } else if self.ink.style.is_dark() {
@@ -1196,7 +1196,7 @@ impl<'a> Pen<'a> {
             let corner = ((left - x - room).round(), (top - y - room + drop).round());
             let is_dark = self.ink.style.is_dark();
             let shadow = if is_dark { WHITE } else { [0.0; 3] };
-            let strength = if is_dark { 0.58 } else { 0.42 };
+            let strength = if is_dark { 0.58 } else { 0.34 };
             canvas.mask(&print.shadow, corner, shadow, strength * alpha);
         }
         for (print, left, top, alpha, color) in self.prints.iter().filter(|p| p.3 > 0.004) {
@@ -1218,7 +1218,7 @@ fn fit_agenda(labels: [f64; 2], items: &[f64], available: f64) -> Option<AgendaF
     for count in (1..=items.len().min(2)).rev() {
         let item_width = items[..count].iter().sum::<f64>();
         for (label_index, label_width) in labels.into_iter().enumerate() {
-            for gap in [16.0, 12.0] {
+            for &gap in if label_index == 0 { &[16.0, 12.0][..] } else { &[16.0, 12.0, 8.0][..] } {
                 let total = label_width + item_width + gap * count as f64;
                 if total <= available {
                     return Some(AgendaFit { short_label: label_index == 1, count, gap, total });
@@ -1509,9 +1509,9 @@ impl Scene<'_> {
             if !items.is_empty() {
                 let measure = |ink: &mut Ink, text: &str,size:f64| (ink.text(text,Font::Text,size).ink.width as f64/scale).ceil();
                 let labels = ["下次重置", "下一次"];
-                let label_widths = labels.map(|label| measure(ink,label,10.5));
-                let item_widths: Vec<_> = items.iter().map(|item|measure(ink,item,11.5)).collect();
-                if let Some(fit) = fit_agenda(label_widths, &item_widths, self.across-36.0) {
+                let label_widths = labels.map(|label| measure(ink,label,11.0));
+                let item_widths: Vec<_> = items.iter().map(|item|measure(ink,item,12.0)).collect();
+                if let Some(fit) = fit_agenda(label_widths, &item_widths, self.across - 2.0 * SIDE) {
                     let n = usize::from(fit.short_label);
                     let label = labels[n].to_owned();
                     items.truncate(fit.count);
@@ -1567,12 +1567,12 @@ impl Scene<'_> {
                     let share = beside(from, &dial.provider) * (1.0 - t) + beside(lit, &dial.provider) * t;
                     (80.0 + 75.0 * pose.place.scale, 0.46 * share)
                 }
-                None => (64.0 + 66.0 * pose.place.scale, 0.52 * pose.presence),
+                None => (72.0 + 84.0 * pose.place.scale, 0.46 * pose.presence),
             };
             Light {
                 x: pose.place.x,
                 y: pose.place.y,
-                reach: (reach, reach),
+                reach: (reach, reach * 1.1),
                 color: tint(&dial.provider, false, 0.0),
                 strength: strength * if dial.is_stale { 0.5 } else { 1.0 },
             }
@@ -1709,7 +1709,7 @@ impl Scene<'_> {
                     pen.logo(provider, x, y + place.logo_y * zoom, place.logo_size * zoom, if *empty { 0.55 } else { 1.0 } * alpha);
                 }
                 if !self.rings_only && place.number_alpha > 0.004 {
-                    pen.figure(number, 1.07 * place.number_size * fit * zoom, x, y + place.number_y * zoom, alpha * place.number_alpha.min(1.0), if *low { fig_low } else { WHITE });
+                    pen.figure(number, 1.035 * place.number_size * fit * zoom, x, y + (place.number_y + 1.5) * zoom, alpha * place.number_alpha.min(1.0), if *low { fig_low } else { WHITE });
                 }
             }
             Part::Rows { palette, lines, columns, corner: (left, top), low, alpha, focus, paler } => {
@@ -1731,7 +1731,7 @@ impl Scene<'_> {
                     if low[i] {
                         pen.dye(low_text);
                     }
-                    pen.text(caption, Font::Text, *size, right + GAP, y, 0.0, 0.86 * alpha, f64::MAX);
+                    pen.text(caption, Font::Text, *size, right + GAP, y, 0.0, 0.91 * alpha, f64::MAX);
                 }
                 if *focus {
                     let (y, x) = (top + ROW * lines.len() as f64 + 2.0, left + columns.width() / 2.0);
@@ -1739,17 +1739,17 @@ impl Scene<'_> {
                 }
             }
             Part::ResetSchedule {label,items,left,across,center,total,widths,gap,alpha} => {
-                piece.stroke(at(left+18.0,center-12.0),at(left+across-18.0,center-12.0),0.5*scale,chrome,0.16*alpha);
+                piece.stroke(at(left+SIDE,center-12.0),at(left+across-SIDE,center-12.0),0.6*scale,chrome,0.18*alpha);
                 let x=left+(across-total)/2.0;
-                pen.text(label,Font::Text,10.5,MARGIN+x,MARGIN+center,0.0,0.88*alpha,f64::MAX);
-                pen.dye([0.66,0.77,0.94]);
+                pen.text(label,Font::Text,11.0,MARGIN+x,MARGIN+center,0.0,0.95*alpha,f64::MAX);
+                pen.dye([0.90, 0.94, 1.0]);
                 let mut start=x+widths[0]+gap;
                 for (i,item) in items.iter().enumerate() {
                     if i>0 {
                         let sep=start-gap/2.0;
-                        piece.stroke(at(sep,center-3.0),at(sep,center+3.0),0.7*scale,chrome,0.35*alpha);
+                        piece.stroke(at(sep,center-3.5),at(sep,center+3.5),0.8*scale,chrome,0.35*alpha);
                     }
-                    pen.text(item,Font::Text,11.5,MARGIN+start,MARGIN+center,0.0,0.94*alpha,f64::MAX);
+                    pen.text(item,Font::Text,12.0,MARGIN+start,MARGIN+center,0.0,0.94*alpha,f64::MAX);
                     pen.dye(chrome);
                     start+=widths[i+1]+gap;
                 }
@@ -1800,13 +1800,13 @@ impl Scene<'_> {
         let stage = MARGIN + self.stage - 10.0 * (1.0 - open);
         let top = stage + 0.5;
         if !self.rings_only {
-            piece.stroke(at(left, top), at(right, top), 1.0, WHITE, 0.18 * alpha(top));
+            piece.stroke(at(left, top), at(right, top), 0.65 * scale, WHITE, 0.16 * alpha(top));
         }
         let y = stage + 1.0 + HEADER / 2.0;
         let factor = pen.ink.style.factor();
         let plain = PLAIN * factor;
-        let title = pen.text(reading.name, Font::Strong, 15.0 * factor, left, y, 0.0, alpha(y), 155.0);
-        pen.text(updated, Font::Text, 12.0 * factor, right - 54.0, y, 1.0, 0.80 * alpha(y), right - left - title - 64.0);
+        let title = pen.text(reading.name, Font::Strong, 16.0 * factor, left, y, 0.0, alpha(y), 155.0);
+        pen.text(updated, Font::Text, 12.0 * factor, right - 56.0, y, 1.0, 0.83 * alpha(y), right - left - title - 64.0);
         let dark_on_light = self.rings_only && pen.ink.style.is_dark();
         let chrome = if dark_on_light { pen.ink.style.foreground(WHITE) } else { WHITE };
         let low_text = pen.ink.style.low_text(dark_on_light);
@@ -1831,7 +1831,7 @@ impl Scene<'_> {
         piece.stroke(turned(tip, -tip), turned(tip - 3.3, -tip - 0.1), 1.5 * scale, chrome, clear);
         for i in 0..3 {
             let dot = at(right - 12.5 + i as f64 * 5.5, y);
-            piece.stroke(dot, dot, 3.0 * scale, chrome, 0.92 * alpha(y));
+            piece.stroke(dot, dot, 2.6 * scale, chrome, 0.92 * alpha(y));
         }
         let first = stage + HEADER + LINE / 2.0;
         let is_wide = is_wide(self.open_width);
@@ -1867,12 +1867,12 @@ impl Scene<'_> {
                     Line::Pair(title, value) if is_wide => {
                         // The value is the news, so a long name gives way.
                         let used = pen.ink.fitted(value, Font::Strong, value_size(value, plain), (right - left) * 0.7).ink.width as f64 / scale + 10.0;
-                        let name = pen.text(title, Font::Text, plain, left, y, 0.0, 0.84 * alpha(y), right - left - used);
+                        let name = pen.text(title, Font::Text, plain, left, y, 0.0, 0.9 * alpha(y), right - left - used);
                         pen.value(value, plain, left + name + 10.0, y, 0.0, alpha(y), (right - left) * 0.7);
                     }
                     Line::Pair(title, value) => {
                         let used = pen.value(value, plain, right, y, 1.0, alpha(y), (right - left) * 0.7) + 8.0;
-                        pen.text(title, Font::Text, plain, left, y, 0.0, 0.84 * alpha(y), right - left - used);
+                        pen.text(title, Font::Text, plain, left, y, 0.0, 0.9 * alpha(y), right - left - used);
                     }
                 }
                 y += LINE;
@@ -2376,13 +2376,13 @@ mod tests {
             glass(&mut canvas, 0..h, size, RADIUS, 1.0, false, Some(&backdrop));
             let body = sample(&canvas, 262, 130);
             assert!(body[2] > body[0] + 0.11 && body[2] > body[1] + 0.10, "{wall:?}: {body:?}");
-            let footer = mix(body, [0.66, 0.77, 0.94], 0.88);
+            let footer = mix(body, [0.90, 0.94, 1.0], 0.95);
             let contrast = (luminance(footer) + 0.05) / (luminance(body) + 0.05);
             assert!(contrast >= 4.5, "{wall:?}: footer contrast {contrast}");
             bodies.push(body);
             for (id, x) in [("codex", 88), ("claude", 262), ("antigravity", 436)] {
                 canvas.shine((x as f32 + MARGIN as f32, 61.0 + MARGIN as f32),
-                    (128.0, 128.0), tints(id)[0].map(|c| c as f32), 0.52);
+                    (156.0, 171.6), tints(id)[0].map(|c| c as f32), 0.46);
                 // Main quota number is white, even where one provider's light is strongest.
                 let contrast = 1.05 / (luminance(sample(&canvas, x, 61)) + 0.05);
                 assert!(contrast >= 4.5, "{wall:?} {id}: contrast {contrast}");
@@ -2459,6 +2459,8 @@ mod tests {
         // one short reset is tomorrow and the next weekly reset includes a date.
         let fit = fit_agenda([42.0, 32.0], &[106.0, 143.0], 308.0).unwrap();
         assert_eq!(fit, AgendaFit { short_label: true, count: 2, gap: 12.0, total: 305.0 });
+        let compact = fit_agenda([42.0, 32.0], &[106.0, 143.0], 344.0 - 2.0 * SIDE).unwrap();
+        assert_eq!(compact, AgendaFit { short_label: true, count: 2, gap: 8.0, total: 297.0 });
         let wide = fit_agenda([42.0, 32.0], &[106.0, 143.0], 488.0).unwrap();
         assert_eq!(wide, AgendaFit { short_label: false, count: 2, gap: 16.0, total: 323.0 });
         let fallback = fit_agenda([42.0, 32.0], &[160.0, 160.0], 308.0).unwrap();
@@ -2492,7 +2494,7 @@ mod tests {
                     let palette=HashMap::new();
                     let mut scene=Scene{rings_only:false,ring_colors:&palette,readings,dials:&dials,poses:&poses,size:(across,stage),stage,layout,left:0.,across,open_width:layout.open_width(count),is_loose:false,held:None,handle:0.,corner:0.,grows_up:false,from_right:false,detail:None,clarity:1.,is_open:false,focus:Some(0),updated:"",failure:None,is_clock:false,festival:None,age:0.,lit:None,before:None,dots:0.,over:[0.;2],spin:0.};
                     let parts=scene.parts(&mut ink);
-                    assert!(parts.iter().any(|(_,p)|matches!(p,Part::ResetSchedule{total,items,center,..} if *total<=across-36. && items.len()==2 && *center>crate::layout::HEIGHT)));
+                    assert!(parts.iter().any(|(_,p)|matches!(p,Part::ResetSchedule{total,items,center,..} if *total<=across-2.0*SIDE && items.len()==2 && *center>crate::layout::HEIGHT)));
                     scene.dots=1.;
                     assert!(!scene.parts(&mut ink).iter().any(|(_,p)|matches!(p,Part::ResetSchedule{..})));
                     scene.dots=0.;scene.rings_only=true;scene.stage=crate::view::agenda_height(readings,true);scene.size.1=scene.stage;

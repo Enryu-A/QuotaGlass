@@ -88,7 +88,7 @@ pub fn daily_pace(w:&Quota, old:Option<&Quota>, history:&[Quota], now:f64,
     samples.sort_by(|a,b|a.observed_at.total_cmp(&b.observed_at));
     let mut begin=0;
     for i in 1..samples.len(){if samples[i].used<samples[i-1].used{begin=i;}}
-    if samples.last().is_some_and(|x|x.used>100.-w.remaining){begin=samples.len();}
+    if samples.last().is_some_and(|x|x.used>w.used){begin=samples.len();}
     let observed=samples.get(begin).copied();
     let anchor_at=observed.map_or(w.observed_at,|x|x.observed_at);
     let anchor_remaining=observed.map_or(w.remaining,|x|100.-x.used);
@@ -156,6 +156,10 @@ pub struct Schedule {
     pub precision: Option<String>,
     #[serde(default, rename = "estimateAt")]
     pub estimate_at: Option<f64>,
+    #[serde(default, rename = "estimateThrough", skip_serializing_if = "Option::is_none")]
+    pub estimate_through: Option<f64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub allowed: Option<bool>,
     #[serde(default)]
     pub url: String,
     #[serde(default, rename = "checkedAt")]

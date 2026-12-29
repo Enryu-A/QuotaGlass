@@ -6,6 +6,13 @@ import Foundation
         let now = ISO8601DateFormatter().date(from:"2027-01-01T00:00:00Z")!.timeIntervalSince1970*1000
         let hour = 3600000.0
         var utc = Calendar(identifier:.gregorian); utc.timeZone = TimeZone(secondsFromGMT:0)!
+        let rangeStart = now+32*hour, finish = now+37.5*hour
+        func range(_ time:Double) -> String? {
+            scheduleText(now+40*hour, precision:"by", estimate:rangeStart, through:finish, now:time, calendar:utc)
+        }
+        precondition(range(now) == "明早8:00–13:30（推算）")
+        precondition(range(rangeStart+hour) == "8:00–13:30（推算）")
+        precondition(range(finish) == nil)
         func window(_ id:String, _ hours:Double, _ period:Int, observation:Double?=nil, unknown:Bool=false, group:String?=nil)->[String:Any] {
             var w:[String:Any] = ["id":id,"label":"window","remaining":50,"resetAt":now+hours*hour,"observedAt":observation ?? now,"durationMinutes":period,"resetUnknown":unknown]
             if let group {w["group"] = group}; return w

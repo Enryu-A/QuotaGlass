@@ -105,7 +105,8 @@ pub fn assemble(readings: Readings, previous: Option<State>, history: &[Quota], 
         p.scheduled_reset_precision=schedule.and_then(|s|s.precision.clone());
         p.scheduled_reset_estimate=schedule.and_then(|s|s.estimate_at);
         p.announcement_scenario = announcement_scenario(p, schedule, old, now);
-        if p.announcement_scenario.as_ref().is_some_and(|s|s.superseded)||p.id=="codex"&&!schedule.is_some_and(|s|s.scenario_eligible){p.scheduled_reset_estimate=None;}
+        p.scheduled_reset_estimate_through=schedule.and_then(|s|s.estimate_through);
+        if p.announcement_scenario.as_ref().is_some_and(|s|s.superseded){p.scheduled_reset_estimate=None;}
         for w in &mut p.windows {
             let before=old.and_then(|p|p.windows.iter().find(|x|x.id==w.id));
             w.daily_pace=daily_pace(w,before,history,now,p.announcement_scenario.as_ref(),p.status=="live");
@@ -138,24 +139,53 @@ fn keep_known_reset(w: &mut Quota, old: Option<&Provider>, now: f64) {
     }
 }
 
+fn fetch_json(fetch: Fetch, host:&str, path:&str)->Option<Value> {
+    serde_json::from_slice(&fetch(host,path)?).ok()
+}
+
+fn read_page(fetch:Fetch, id:&str, old:Option<&Feed>, now:f64)->Option<Feed> {
+    let get=|part:&str|fetch_json(fetch,"aihot.news",&format!("/api/v1/{id}-resets/{part}"));
+    let status=get("status")?;
+    let revision=status["revision"].as_str().filter(|s|!s.is_empty() && status["product"]==id)?;
+    let mut feed=if old.and_then(|f|f.revision.as_deref())==Some(revision) {
+        keep_announcement(old,now)
+    } else {
+        recent_feed(id,&get("recent")?,old,now)?
+    };
+    if let Some(schedule)=feed.scheduled.get_or_insert(None) {
+        schedule.checked_at=Some(now);
+    }
+    Some(feed)
+}
+
 /// Ask all pages at once, without waiting. The answer is what to call when everything else is done.
 fn ask_pages(fetch: Fetch, old: Feeds, now: f64, wait: Duration) -> impl FnOnce() -> Feeds {
+    let (signals, forecast) = mpsc::channel();
+    std::thread::spawn(move || {
+        let _=signals.send(fetch_json(fetch,"codex-reset.com","/api/forecast"));
+    });
     let (sender, answers) = mpsc::channel();
-    for (id, host) in PAGES {
+    let mut feeds: Feeds = PAGES.map(|id| (id.to_owned(),keep_announcement(old.get(id),now))).into();
+    for id in PAGES {
         let sender = sender.clone();
+        let prior=old.get(id).cloned();
         std::thread::spawn(move || {
-            let body = fetch(host, "/api/v1/status").and_then(|body| serde_json::from_slice::<Value>(&body).ok());
-            let _ = sender.send((id, body));
+            let _ = sender.send((id,read_page(fetch,id,prior.as_ref(),now)));
         });
     }
     let until = Instant::now() + wait;
     move || {
-        let mut feeds: Feeds = PAGES.map(|(id, _)| (id.to_owned(), keep_announcement(old.get(id), now))).into();
         for _ in PAGES {
-            let Ok((id, body)) = answers.recv_timeout(until.saturating_duration_since(Instant::now())) else { break };
-            if let Some(body) = body {
-                feeds.insert(id.to_owned(), parse_announcement(id, &body, old.get(id), now));
+            let Ok((id, feed)) = answers.recv_timeout(until.saturating_duration_since(Instant::now())) else { break };
+            if let Some(feed) = feed {
+                feeds.insert(id.to_owned(), feed);
             }
+        }
+        if let Some(schedule)=feeds.get_mut("codex").and_then(|f|f.scheduled.as_mut()?.as_mut()) {
+            let allowed=*schedule.allowed.get_or_insert(schedule.scenario_eligible);
+            schedule.scenario_eligible=allowed && schedule.checked_at==Some(now) &&
+                forecast.recv_timeout(until.saturating_duration_since(Instant::now())).ok().flatten().is_some_and(|f|
+                    f["mode"]=="announced" && f["official_signal"]["url"]==schedule.url);
         }
         feeds
     }
@@ -275,12 +305,48 @@ mod tests {
     }
 
     #[test]
+    fn codex_range_requires_independent_confirmation_on_each_check() {
+        fn fetch(host:&str,path:&str)->Option<Vec<u8>> {
+            let body=match (host,path) {
+                ("aihot.news","/api/v1/codex-resets/status")=>serde_json::json!({"product":"codex","revision":"1"}),
+                ("aihot.news","/api/v1/codex-resets/recent")=>serde_json::json!({"revision":"1","events":[{
+                    "type":"direct_reset","status":"announced","createdAt":"2026-12-29T00:58:05Z",
+                    "schedule":{"precision":"date","from":"2026-12-29T16:00:00+08:00","through":"2026-12-30T16:00:00+08:00"},
+                    "estimate":{"from":"2026-12-30T08:00:00+08:00","through":"2026-12-30T13:30:00+08:00"},
+                    "posts":[{"url":"https://x.com/thsottiaux/status/7","originalText":"We will reset again tomorrow"}]
+                }]}),
+                ("codex-reset.com","/api/forecast")=>serde_json::json!({"mode":"announced","official_signal":{"url":"https://x.com/thsottiaux/status/1"}}),
+                _=>return None,
+            };
+            Some(body.to_string().into_bytes())
+        }
+        fn recheck(host:&str,path:&str)->Option<Vec<u8>> {
+            assert!(!path.ends_with("recent"));
+            if host=="codex-reset.com" {
+                return Some(br#"{"mode":"announced","official_signal":{"url":"https://x.com/thsottiaux/status/7"}}"#.to_vec());
+            }
+            fetch(host,path)
+        }
+        let now=crate::when::parse_iso("2026-12-29T12:00:00Z").unwrap();
+        let feeds=ask_pages(fetch,Feeds::new(),now,PAGES_WAIT)();
+        let s=feeds["codex"].scheduled.as_ref().unwrap().as_ref().unwrap();
+        assert!(!s.scenario_eligible);
+        assert_eq!((s.estimate_at,s.estimate_through,s.at),(Some(now+12.*HOUR),Some(now+17.5*HOUR),now+20.*HOUR));
+        let feeds=ask_pages(recheck,feeds,now+PAGES_KEPT,PAGES_WAIT)();
+        let s=feeds["codex"].scheduled.as_ref().unwrap().as_ref().unwrap();
+        assert!(s.scenario_eligible);
+        assert_eq!(s.checked_at,Some(now+PAGES_KEPT));
+    }
+
+    #[test]
     fn slow_and_broken_pages_hold_nothing_up() {
         fn fetch(host: &str, path: &str) -> Option<Vec<u8>> {
-            assert_eq!(path, "/api/v1/status");
-            match host {
-                "codex-resets.com" => Some(br#"{"latest":{"id":7,"type":"regular","timestamp":"2026-12-24T12:00:00Z","url":"https://x.com/thsottiaux/status/7"}}"#.to_vec()),
-                "claude-reset.com" => None,
+            if host=="codex-reset.com" {return None;}
+            assert_eq!(host,"aihot.news");
+            match path {
+                "/api/v1/codex-resets/status" => Some(br#"{"product":"codex","revision":"a"}"#.to_vec()),
+                "/api/v1/codex-resets/recent" => Some(br#"{"revision":"a","events":[{"id":7,"type":"direct_reset","status":"confirmed","createdAt":"2026-12-24T12:00:00Z","posts":[{"url":"https://x.com/thsottiaux/status/7"}]}]}"#.to_vec()),
+                "/api/v1/claude-resets/status" => None,
                 _ => {
                     std::thread::sleep(Duration::from_secs(20));
                     Some(b"{}".to_vec())
@@ -288,12 +354,12 @@ mod tests {
             }
         }
         let now = crate::when::parse_iso("2026-12-25T12:00:00Z").unwrap();
-        let known = |id: &str| Feed { latest: Some(Announcement { id: id.into(), kind: "regular".into(), at: now - HOUR, expires_at: None }), ..Default::default() };
-        let old: Feeds = PAGES.map(|(id, _)| (id.to_owned(), known("before"))).into();
+        let known = |id: &str| Feed { latest: Some(Announcement { url: None, id: id.into(), kind: "regular".into(), at: now - HOUR, expires_at: None }), ..Default::default() };
+        let old: Feeds = PAGES.map(|id| (id.to_owned(), known("before"))).into();
         let started = Instant::now();
         let feeds = ask_pages(fetch, old, now, Duration::from_millis(500))();
         assert!(started.elapsed() < Duration::from_secs(5));
-        assert_eq!(PAGES.map(|(id, _)| feeds[id].latest.as_ref().unwrap().id.clone()), ["7", "before", "before"]);
+        assert_eq!(PAGES.map(|id| feeds[id].latest.as_ref().unwrap().id.clone()), ["7", "before", "before"]);
     }
 
     #[test]

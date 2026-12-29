@@ -1360,9 +1360,9 @@ impl App {
                     Connected::Failed => self.tell(About::Card, "没接上，Claude Code 的设置文件读不了"),
                 }
             }
-            6 => system::open_link("https://codex-resets.com/zh-CN"),
-            7 => system::open_link("https://claude-reset.com/"),
-            8 => system::open_link("https://antigravity-resets.com/"),
+            6 => system::open_link("https://codex-reset.com/zh/"),
+            7 => system::open_link("https://aihot.news/claude-reset"),
+            8 => system::open_link("https://aihot.news/antigravity-reset"),
             9 => unsafe { PostQuitMessage(0) },
             13 => {
                 self.settings.show_all = !self.settings.show_all;

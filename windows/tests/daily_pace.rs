@@ -19,6 +19,16 @@ fn w(left:f64,t:f64,reset:f64)->Quota{
  let p=provider("codex","live",vec![lower]);
  assert!(planning_caption(&p,&p.windows[0],now+2.*HOUR).contains("超"));
 }
+#[test] fn equal_decimal_readings_keep_the_day_anchor() {
+ let (now,_,reset)=sample();
+ for n in 1..=1000 {
+  let used=n as f64/10.;
+  let current=Quota::new("weekly".into(),"7d",Some(used),Some(reset),Some(10080),now).unwrap();
+  let first=Quota{observed_at:now-HOUR,..current.clone()};
+  let pace=daily_pace(&current,None,&[first],now,None,true).unwrap();
+  assert_eq!(pace.anchor_at,now-HOUR);
+ }
+}
 #[test] fn history_observation_and_correction() {
  let (now,start,reset)=sample();
  let first=w(64.,start+HOUR,reset);

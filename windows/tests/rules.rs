@@ -95,9 +95,9 @@ fn feeds_and_adapters() {
 
 #[test]
 fn an_unreadable_page_keeps_what_still_holds() {
-    let card = Announcement { id: "c".into(), kind: "banked".into(), at: 1.0, expires_at: Some(100.0) };
-    let schedule = Schedule { at: 200.0, precision:Some("unknown".into()), estimate_at:None, url: String::new(), checked_at: None, scenario_eligible: false, global: false };
-    let old = Feed { latest: Some(card.clone()), card: Some(card), scheduled: Some(Some(schedule)) };
+    let card = Announcement { url: None, id: "c".into(), kind: "banked".into(), at: 1.0, expires_at: Some(100.0) };
+    let schedule = Schedule { estimate_through:None, allowed:None, at: 200.0, precision:Some("unknown".into()), estimate_at:None, url: String::new(), checked_at: None, scenario_eligible: false, global: false };
+    let old = Feed { revision:None, latest: Some(card.clone()), card: Some(card), scheduled: Some(Some(schedule)) };
     assert_eq!(keep_announcement(Some(&old), 50.0), old);
     let later = keep_announcement(Some(&old), 150.0);
     assert_eq!((&later.latest, &later.card, &later.scheduled), (&old.latest, &None, &old.scheduled));

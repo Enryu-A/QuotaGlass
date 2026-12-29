@@ -105,10 +105,10 @@ import Foundation
         let estimate=iso.date(from:"2026-12-30T00:00:00Z")!.timeIntervalSince1970*1000
         precondition(scheduleText(deadline,precision:"by",estimate:estimate,now:announcementNow,calendar:beijing)=="明早8:00（推算）")
         precondition(compactResetClock(estimate,now:announcementNow,calendar:beijing)=="明早8点")
-        precondition(scheduleText(deadline,precision:"by",estimate:nil,now:announcementNow,calendar:beijing)=="明天16:00前")
+        precondition(scheduleText(deadline,precision:"by",estimate:nil,now:announcementNow,calendar:beijing)=="最晚明天16:00")
         precondition(scheduleText(deadline,precision:nil,estimate:estimate,now:announcementNow,calendar:beijing)=="时间未定")
-        precondition(scheduleText(deadline,precision:"by",estimate:deadline+1,now:announcementNow,calendar:beijing)=="明天16:00前")
-        precondition(scheduleText(deadline,precision:"by",estimate:estimate,now:estimate,calendar:beijing)=="16:00前")
+        precondition(scheduleText(deadline,precision:"by",estimate:deadline+1,now:announcementNow,calendar:beijing)=="最晚明天16:00")
+        precondition(scheduleText(deadline,precision:"by",estimate:estimate,now:estimate,calendar:beijing)=="最晚16:00")
         precondition(scheduleText(deadline,precision:"by",estimate:estimate,now:deadline,calendar:beijing)==nil)
         // Daily reserve comes from a real, same-day anchor; stale, rotated cycle or next day must not draw a marker.
         let start=Calendar.current.startOfDay(for:Date(timeIntervalSince1970:now/1000))

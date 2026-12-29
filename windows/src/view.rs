@@ -222,8 +222,9 @@ impl Reading {
                 lines.push(note("今天建议最多再用", value));
             }
         }
-        if let Some(at) = p.scheduled_reset.filter(|at| *at > now && !p.announcement_scenario.as_ref().is_some_and(|s|s.superseded||s.estimated&&s.at<=now)) {
-            lines.push(note("预计重置", announcement_clock(at,p.scheduled_reset_precision.as_deref(),p.scheduled_reset_estimate,now)));
+        if let Some(at) = p.scheduled_reset.filter(|at| *at > now && p.scheduled_reset_estimate_through.is_none_or(|end|end>now) &&
+            !p.announcement_scenario.as_ref().is_some_and(|s|s.superseded||s.estimated&&p.scheduled_reset_estimate_through.unwrap_or(s.at)<=now)) {
+            lines.push(note("预计重置", announcement_clock(at,p.scheduled_reset_precision.as_deref(),p.scheduled_reset_estimate,p.scheduled_reset_estimate_through,now)));
             if let Some(w) = live.iter().find(|w| w.minutes() == 10080) {
                 if conditional_horizon(p,w,now).is_none() {lines.push(note("常规重置", reset_clock(w.reset_at, now)));}
             }
@@ -303,12 +304,14 @@ pub fn reset_clock(ms: f64, now: f64) -> String {
     format!("{month}月{day}日 {clock}")
 }
 /// A source deadline is not a clock prediction. Old cached fields have no precision.
-pub fn announcement_clock(at:f64,precision:Option<&str>,estimate:Option<f64>,now:f64)->String {
+pub fn announcement_clock(at:f64,precision:Option<&str>,estimate:Option<f64>,through:Option<f64>,now:f64)->String {
     match precision {
         Some("exact") => reset_clock(at,now),
-        Some("by") => if let Some(t)=estimate.filter(|t|t.is_finite()&&*t>now&&*t<at) {
+        Some("by") => if let Some((start,end))=estimate.zip(through).filter(|(a,b)|a<b && *b<=at && *b>now) {
+            format!("{}–{}（推算）",reset_clock(start,now),reset_clock(end,start))
+        } else if let Some(t)=estimate.filter(|t|t.is_finite()&&*t>now&&*t<at) {
             format!("{}（推算）",reset_clock(t,now))
-        } else { format!("{}前",reset_clock(at,now)) },
+        } else { format!("最晚{}",reset_clock(at,now)) },
         _ => "时间未定".into(),
     }
 }
@@ -316,7 +319,7 @@ fn schedule_event_line(e:&Event,name:&str,now:f64)->String{
     if let Some(at)=e.reset_at.filter(|t|t.is_finite()&&*t>now) {
         match e.schedule_precision.as_deref(){
             Some("exact")=>return format!("{name} 预计 {}重置",countdown(at,now)),
-            Some("by")=>return format!("{name} 预计{}",announcement_clock(at,Some("by"),e.schedule_estimate,now)),
+            Some("by") if e.schedule_estimate_through.is_none_or(|end|end>now)=>return format!("{name} 重置预告：{}",announcement_clock(at,Some("by"),e.schedule_estimate,e.schedule_estimate_through,now)),
             _=>{}
         }
     }

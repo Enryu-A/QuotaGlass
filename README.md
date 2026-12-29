@@ -7,12 +7,12 @@
 <p align="center">剩余 5 小时 / 周额度、重置倒计时、每日建议用量</p>
 
 <p align="center">
-  <a href="https://github.com/Jay1023CN/QuotaGlass/releases/download/v0.6.22/QuotaGlass-Windows-x64.exe"><img src="docs/readme/download-windows.png" width="160" alt="下载 Windows x64"></a>
+  <a href="https://github.com/Jay1023CN/QuotaGlass/releases/download/v0.6.23/QuotaGlass-Windows-x64.exe"><img src="docs/readme/download-windows.png" width="160" alt="下载 Windows x64"></a>
   &nbsp;
-  <a href="https://github.com/Jay1023CN/QuotaGlass/releases/download/v0.6.22/QuotaGlass-macOS-arm64.zip"><img src="docs/readme/download-macos.png" width="160" alt="下载 macOS arm64"></a>
+  <a href="https://github.com/Jay1023CN/QuotaGlass/releases/download/v0.6.23/QuotaGlass-macOS-arm64.zip"><img src="docs/readme/download-macos.png" width="160" alt="下载 macOS arm64"></a>
 </p>
 
-<p align="center">Windows v0.6.22 · macOS v0.6.22</p>
+<p align="center">Windows v0.6.23 · macOS v0.6.23</p>
 
 <p align="center">简体中文 · <a href="README.en.md">English</a> · <a href="https://github.com/Jay1023CN/QuotaGlass/releases">所有版本</a> · <a href="LICENSE">MIT</a></p>
 
@@ -30,8 +30,8 @@ QuotaGlass 常驻桌面，点开表盘看额度明细；用完收起，不必切
 
 | 平台 | 安装包 | 运行条件 |
 |---|---|---|
-| macOS | [v0.6.22 · ZIP](https://github.com/Jay1023CN/QuotaGlass/releases/download/v0.6.22/QuotaGlass-macOS-arm64.zip) | Apple 芯片，macOS 14+，[Node.js](https://nodejs.org/) 20+ |
-| Windows | [v0.6.22 · EXE](https://github.com/Jay1023CN/QuotaGlass/releases/download/v0.6.22/QuotaGlass-Windows-x64.exe) | Windows 10/11 x64；无须 Node.js 或 .NET |
+| macOS | [v0.6.23 · ZIP](https://github.com/Jay1023CN/QuotaGlass/releases/download/v0.6.23/QuotaGlass-macOS-arm64.zip) | Apple 芯片，macOS 14+，[Node.js](https://nodejs.org/) 20+ |
+| Windows | [v0.6.23 · EXE](https://github.com/Jay1023CN/QuotaGlass/releases/download/v0.6.23/QuotaGlass-Windows-x64.exe) | Windows 10/11 x64；无须 Node.js 或 .NET |
 
 **macOS：** 解压后将 `QuotaGlass.app` 放入“应用程序”并打开。应用未经过苹果公证，请先确认下载来源；首次打开如被拦截，可在“系统设置 → 隐私与安全性”选择“仍要打开”。
 
@@ -129,7 +129,7 @@ Windows 右键菜单将三种排版收在“布局”，背景、配色、字体
 | **Codex** | 最近 6 小时的本机会话日志。Mac 和 Windows 上若没有刚读取的本地额度，会通过正在运行的官方 ChatGPT/Codex 桌面版读取账户现有额度（Windows 需 Microsoft Store 版），每分钟最多查询一次，不发起模型任务；读取失败保留旧读数及时间。也可在数据目录提供含 `observedAt` 和 `rateLimits` 的 `codex-status.json`，其中的 `rateLimitResetCredits` 只用于提醒 |
 | **Claude Code** | 本机桌面缓存和状态栏。Mac 上运行 `node /Applications/QuotaGlass.app/Contents/Resources/src/connect-claude.mjs`，Windows 上在右键菜单“偏好设置”点“接上 Claude Code 状态栏”。先备份设置，保留已有的自定义状态栏 |
 | **Antigravity** | 正在运行的桌面版、本机 CLI 状态栏和 `~/.usage/agy_quota_cache.json` 共用一个表盘。只显示 **Gemini Models** 额度池的最新有效读数，缺组时不使用 Claude/GPT 池替代 |
-| **重置公告** | [codex-resets.com](https://codex-resets.com/)、[claude-reset.com](https://claude-reset.com/)、[antigravity-resets.com](https://antigravity-resets.com/)，第三方网站；有效的 Codex 提前重置公告可影响计划和预计时间，不改变账户余额 |
+| **重置公告** | 从 AIHOT 获取 [Codex](https://aihot.news/codex-reset)、[Claude](https://aihot.news/claude-reset)、[Antigravity](https://aihot.news/antigravity-reset) 公告。推算时段按设备本地时间显示。Codex 预告与 [Codex Reset](https://codex-reset.com/zh/) 的原帖一致时才可调整条件计划，余额以账户为准 |
 
 <details>
 <summary>CLI、快照与缓存设置</summary>
@@ -150,7 +150,7 @@ Gemini 的 5 小时和 7 天额度共用一个独立表盘，与 Antigravity 里
 
 - 不发送提示词，不收集使用数据。Codex 账户额度查询只临时启动已运行的官方桌面版所带的 app-server，不发起聊天或模型任务；如不希望使用，可设置 `QUOTAGLASS_DISABLE_CODEX_RPC=1`。
 - Antigravity 额度查询发送到正在运行的桌面版（`127.0.0.1`）；Codex 额度查询通过官方 app-server 的本地标准输入/输出接口。两者本身可能向供应商更新账户数据。
-- 自己联网只做两件事：每 5 分钟左右看一次三个重置公告网站，和到 GitHub 看新版。设置环境变量 `QUOTAGLASS_DISABLE_RESET_FEED=1` 可以关掉公告。
+- 自己联网只做两件事：每 5 分钟左右从 AIHOT 和 Codex Reset 检查三家的重置公告，和到 GitHub 看新版。设置环境变量 `QUOTAGLASS_DISABLE_RESET_FEED=1` 可以关掉公告。
 - 第三方公告不等于个人账号已重置；有效的 Codex 提前重置公告可影响计划与预计时间，不会修改余额；已持有的重置券不会提前计入或自动兑换。
 - 额度记录留在本机：Mac 在 `~/Library/Application Support/QuotaGlass`，Windows 在 `%LOCALAPPDATA%\QuotaGlass`，历史只留半天。
 
@@ -159,7 +159,7 @@ Gemini 的 5 小时和 7 天额度共用一个独立表盘，与 Antigravity 里
 | | 安装包 | 内存 | 静止时的 CPU |
 |---|---|---|---|
 | **Mac** | 约 0.30 MB | 约 19 MB | 接近 0% |
-| **Windows** | 约 1.88 MB | 3 到 6 MB | 0% |
+| **Windows** | 约 1.97 MB | 3 到 6 MB | 0% |
 
 安装包大小取当前发布文件（十进制 MB）；运行占用为历史测量值，Mac 来自一台 Mac mini，Windows 来自旧版在 Windows Server 2025 上的测试。动画时可能更高，不代表所有设备。
 
@@ -182,7 +182,9 @@ cd windows && cargo build --locked --release --bin QuotaGlass   # Windows
 npm test                                                 # 额度规则的测试，没有依赖
 ```
 
-`node tests/scenarios.mjs <文件夹>` 会写出每一种额度情况，用 `QuotaGlass --state <文件>` 打开，不碰真实数据。外观和动效的规则在 [DESIGN.md](DESIGN.md)，每版改动见 [CHANGELOG.md](CHANGELOG.md)。
+`node tests/scenarios.mjs <文件夹>` 会写出每一种额度情况，用 `QuotaGlass --state <文件>` 打开，不碰真实数据。
+
+开发前可查阅[产品范围](docs/PRODUCT.md)、[外观与动效规范](docs/DESIGN.md)和[设计决策记录](docs/decisions/)。各版本改动见[更新日志](CHANGELOG.md)。
 
 </details>
 
