@@ -18,7 +18,7 @@ const enriched=enrichProviders(providers,previous,history,now).map(p=>{
  const schedule=announcements[p.id]?.scheduled;
  const old=previous?.providers?.find(x=>x.id===p.id);
  const scenario=announcementScenario(p,schedule,old,now);
- return {...p,scheduledReset:schedule?.at??null,scheduledResetPrecision:schedule?.precision??null,scheduledResetEstimate:scenario?.superseded?null:schedule?.estimateAt??null,announcementScenario:scenario,
+ return {...p,scheduledReset:schedule?.at??null,scheduledResetPrecision:schedule?.precision??null,scheduledResetEstimate:scenario?.superseded||p.id==='codex'&&!schedule?.scenarioEligible?null:schedule?.estimateAt??null,announcementScenario:scenario,
    windows:p.windows.map(w=>({...w,dailyPace:dailyPace(w,old?.windows?.find(x=>x.id===w.id),history,now,scenario,p.status==='live')}))};
 });
 if(!demo){

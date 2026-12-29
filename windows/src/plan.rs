@@ -72,16 +72,15 @@ pub fn daily_pace(w:&Quota, old:Option<&Quota>, history:&[Quota], now:f64,
        !(0.0..=100.0).contains(&w.remaining)||!w.reset_at.is_finite()||w.reset_at<=now {
         return previous.filter(|_|same_day&&same_cycle).cloned();
     }
-    let early=scenario.filter(|s|s.exact&&!s.superseded&&s.at>now&&s.valid_until>now&&s.at<w.reset_at);
+    let early=scenario.filter(|s|(s.exact||s.estimated)&&!s.superseded&&s.at>now&&s.valid_until>now&&s.at<w.reset_at);
     let horizon=early.map_or(w.reset_at,|s|s.at);
-    let same_horizon=previous.is_some_and(|p|p.early==early.is_some()&&(p.horizon-horizon).abs()<=120_000.);
     let correction=old.is_some_and(|p|w.remaining>p.remaining&&w.observed_at>p.observed_at);
-    if let Some(p)=previous.filter(|p|same_day&&same_cycle&&same_horizon&&!correction&&(0.0..=100.0).contains(&p.target_reserve)&&p.anchor_at>=day_start&&
+    if let Some(p)=previous.filter(|p|same_day&&same_cycle&&!correction&&(0.0..=100.0).contains(&p.target_reserve)&&p.anchor_at>=day_start&&
         p.anchor_at<=w.observed_at&&(p.target_reserve..=100.).contains(&p.anchor_remaining)) {
         // Preserve the real anchor, while migrating old hourly reserves and releasing the last 24h.
-        return Some(DailyPace {target_reserve:weekly_day_reserve(p.anchor_remaining,p.anchor_at,p.horizon,now),..p.clone()});
+        return Some(DailyPace {horizon,early:early.is_some(),target_reserve:weekly_day_reserve(p.anchor_remaining,p.anchor_at,horizon,now),..p.clone()});
     }
-    let mut samples:Vec<&Quota>=if correction||previous.is_some()&&!same_horizon{vec![]}else{
+    let mut samples:Vec<&Quota>=if correction{vec![]}else{
         history.iter().filter(|x|x.id==w.id&&(x.reset_at-w.reset_at).abs()<=120_000.&&
           x.observed_at.is_finite()&&x.observed_at>=day_start&&x.observed_at<w.observed_at&&
           (0.0..=100.0).contains(&x.used)).collect()

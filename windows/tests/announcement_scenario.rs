@@ -24,7 +24,7 @@ fn display_only_scope_and_time() {
     assert_eq!(caps.valid_until,now-1000.0+900_000.0);
     assert!(!caps.superseded);
     p.announcement_scenario=Some(caps);
-    assert_eq!(planning_caption(&p,&p.windows[0],now),compact_reset_clock(at,now));
+    assert_eq!(planning_caption(&p,&p.windows[0],now),format!("预计{}",compact_reset_clock(at,now)));
     assert_eq!(p.windows[0].reset_at,reset);
     assert_eq!(p.windows[0].remaining,86.0);
     assert_eq!(p.windows[0].plan.as_ref().unwrap().deadline,reset);
@@ -122,7 +122,7 @@ fn weekly_scenario_keeps_short_window_bottleneck_and_revokes_after_weekly_cycle_
     p.windows.push(short.clone());
     p.scheduled_reset=Some(at);
     p.announcement_scenario=announcement_scenario(&p,Some(&s),None,now);
-    assert_eq!(planning_caption(&p,&p.windows[0],now),compact_reset_clock(at,now));
+    assert_eq!(planning_caption(&p,&p.windows[0],now),format!("预计{}",compact_reset_clock(at,now)));
     assert!(!planning_caption(&p,&p.windows[1],now).contains("86%"));
     assert_eq!(planning_risk(&p,&p.windows[1],now),2);
     let mut changed=p.clone();
@@ -169,7 +169,7 @@ fn details_follow_display_scenario_not_conservative_budget_until_expiry() {
             if let Line::Pair(title,_)=line { Some(title) } else { None }).collect::<Vec<_>>()
     };
     let active=titles(now);
-    for title in ["预计重置","常规重置","周额可用"] { assert!(active.contains(&title.into())); }
+    assert!(active.contains(&"预计重置".into()));assert!(!active.contains(&"常规重置".into()));assert!(!active.contains(&"周额可用".into()));
     assert!(!active.contains(&"今天建议最多再用".into()));
     assert!(titles(now+900_001.).contains(&"今天建议最多再用".into()));
 }

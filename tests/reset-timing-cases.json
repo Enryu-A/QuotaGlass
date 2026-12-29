@@ -32,7 +32,7 @@
     "now": "2026-12-29T04:48:13.692Z",
     "precision": "by",
     "estimate": "2026-12-30T00:00:00Z",
-    "scenario": false,
+    "scenario": true,
     "absent": false
   },
   {
@@ -247,8 +247,8 @@
     },
     "now": "2026-12-30T01:00:00Z",
     "precision": "by",
-    "estimate": null,
-    "scenario": false,
+    "estimate": "2026-12-30T00:00:00Z",
+    "scenario": true,
     "absent": false
   },
   {
@@ -680,7 +680,7 @@
     "now": "2027-03-14T04:48:00Z",
     "precision": "by",
     "estimate": "2027-03-14T23:00:00Z",
-    "scenario": false,
+    "scenario": true,
     "absent": false
   },
   {
@@ -716,7 +716,7 @@
     "now": "2027-11-07T03:48:00Z",
     "precision": "by",
     "estimate": "2027-11-08T00:00:00Z",
-    "scenario": false,
+    "scenario": true,
     "absent": false
   },
   {
@@ -970,5 +970,117 @@
     "estimate": null,
     "scenario": false,
     "absent": false
+  },
+  {
+    "name": "inferred clock restricted plans",
+    "body": {
+      "data": {
+        "latest_reset": {
+          "id": "2137338978378641753",
+          "reset_type": "regular",
+          "announced_at": "2026-12-28T00:04:56.000Z",
+          "text": "At 4pm PST today, something was pressed. It takes 10-15 minutes for the world to notice.",
+          "source": {
+            "type": "x_post",
+            "author": "thsottiaux",
+            "url": "https://x.com/thsottiaux/status/2137338978378641753"
+          }
+        },
+        "scheduled_reset": {
+          "id": "2137714741552595054",
+          "status": "scheduled",
+          "reset_type": "regular",
+          "announced_at": "2026-12-29T00:58:05.000Z",
+          "scheduled_for": "2026-12-30T08:00:00.000Z",
+          "text": "@mgeorgi We will reset again tomorrow",
+          "source": {
+            "type": "x_post",
+            "author": "thsottiaux",
+            "url": "https://x.com/thsottiaux/status/2137714741552595054"
+          },
+          "scope": "Plus only"
+        }
+      }
+    },
+    "now": "2026-12-29T04:48:13.692Z",
+    "precision": "by",
+    "estimate": "2026-12-30T00:00:00Z",
+    "scenario": false,
+    "absent": false
+  },
+  {
+    "name": "inferred clock excluded plans",
+    "body": {
+      "data": {
+        "latest_reset": {
+          "id": "2137338978378641753",
+          "reset_type": "regular",
+          "announced_at": "2026-12-28T00:04:56.000Z",
+          "text": "At 4pm PST today, something was pressed. It takes 10-15 minutes for the world to notice.",
+          "source": {
+            "type": "x_post",
+            "author": "thsottiaux",
+            "url": "https://x.com/thsottiaux/status/2137338978378641753"
+          }
+        },
+        "scheduled_reset": {
+          "id": "2137714741552595054",
+          "status": "scheduled",
+          "reset_type": "regular",
+          "announced_at": "2026-12-29T00:58:05.000Z",
+          "scheduled_for": "2026-12-30T08:00:00.000Z",
+          "text": "@mgeorgi We will reset again tomorrow",
+          "source": {
+            "type": "x_post",
+            "author": "thsottiaux",
+            "url": "https://x.com/thsottiaux/status/2137714741552595054"
+          },
+          "excluded_plans": [
+            "Pro"
+          ]
+        }
+      }
+    },
+    "now": "2026-12-29T04:48:13.692Z",
+    "precision": "by",
+    "estimate": "2026-12-30T00:00:00Z",
+    "scenario": false,
+    "absent": false
+  },
+  {
+    "name": "inferred clock banked",
+    "body": {
+      "data": {
+        "latest_reset": {
+          "id": "2137338978378641753",
+          "reset_type": "regular",
+          "announced_at": "2026-12-28T00:04:56.000Z",
+          "text": "At 4pm PST today, something was pressed. It takes 10-15 minutes for the world to notice.",
+          "source": {
+            "type": "x_post",
+            "author": "thsottiaux",
+            "url": "https://x.com/thsottiaux/status/2137338978378641753"
+          }
+        },
+        "scheduled_reset": {
+          "id": "2137714741552595054",
+          "status": "scheduled",
+          "reset_type": "banked",
+          "announced_at": "2026-12-29T00:58:05.000Z",
+          "scheduled_for": "2026-12-30T08:00:00.000Z",
+          "text": "@mgeorgi We will reset again tomorrow",
+          "source": {
+            "type": "x_post",
+            "author": "thsottiaux",
+            "url": "https://x.com/thsottiaux/status/2137714741552595054"
+          }
+        }
+      }
+    },
+    "now": "2026-12-29T04:48:13.692Z",
+    "precision": "by",
+    "estimate": "2026-12-30T00:00:00Z",
+    "scenario": false,
+    "absent": true
   }
 ]

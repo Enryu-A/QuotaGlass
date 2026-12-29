@@ -63,6 +63,8 @@ pub struct AnnouncementScenario {
     pub at: f64,
     #[serde(default)]
     pub exact: bool,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub estimated: bool,
     pub url: String,
     pub superseded: bool,
     pub global: bool,
@@ -73,11 +75,12 @@ pub struct AnnouncementScenario {
 pub fn announcement_scenario(provider: &Provider, schedule: Option<&Schedule>, previous: Option<&Provider>, now: f64) -> Option<AnnouncementScenario> {
     let schedule=schedule.filter(|s|provider.id=="codex"&&s.at>now)?;
     let exact=schedule.precision.as_deref()==Some("exact")&&schedule.scenario_eligible;
-    let display_only=schedule.precision.as_deref()==Some("by")&&schedule.estimate_at.is_some_and(|t|t.is_finite()&&t<schedule.at);
-    if !exact&&!display_only{return None;}
     let checked = schedule.checked_at.filter(|t| t.is_finite() && *t <= now)?;
-    let old = previous.and_then(|p| p.announcement_scenario.as_ref())
-        .filter(|s| s.at == schedule.at && s.url == schedule.url);
+    let old = previous.filter(|p|p.scheduled_reset==Some(schedule.at)).and_then(|p|p.announcement_scenario.as_ref()).filter(|s|s.url==schedule.url);
+    let inferred=schedule.estimate_at.filter(|t|schedule.scenario_eligible&&schedule.precision.as_deref()==Some("by")&&t.is_finite()&&*t<schedule.at);
+    let estimated=!exact&&(inferred.is_some()||old.is_some_and(|s|s.estimated));
+    let at=if estimated{inferred.or_else(||old.filter(|s|s.estimated).map(|s|s.at)).unwrap_or(schedule.at)}else{schedule.at};
+    if !exact&&!estimated{return None;}
     let mut weeks = provider.windows.iter().filter(|w| w.duration_minutes == Some(10080));
     let w = weeks.next().filter(|_| weeks.next().is_none());
     let superseded = old.is_some_and(|s| s.superseded) || previous.is_some_and(|p|
@@ -85,11 +88,11 @@ pub fn announcement_scenario(provider: &Provider, schedule: Option<&Schedule>, p
         w.is_some_and(|w| p.windows.iter().find(|x| x.id == w.id).is_some_and(|before|
             w.observed_at > before.observed_at && ((w.reset_at - before.reset_at).abs() > 120_000.0 ||
             (w.remaining >= 95.0 && w.remaining - before.remaining >= 20.0)))));
-    let valid_until = w.filter(|w| exact && provider.status == "live" && !superseded && !w.reset_unknown &&
-        w.observed_at.is_finite() && w.observed_at <= now && w.reset_at > schedule.at &&
+    let valid_until = w.filter(|w| (exact||inferred.is_some()) && at>now && provider.status == "live" && !superseded && !w.reset_unknown &&
+        w.observed_at.is_finite() && w.observed_at <= now && w.reset_at > at &&
         (0.0..=100.0).contains(&w.remaining)).map_or(0.0, |w|
-            schedule.at.min(checked + 15.0*MINUTE).min(w.observed_at + 15.0*MINUTE));
-    Some(AnnouncementScenario { at: schedule.at, exact, url: schedule.url.clone(), superseded, global: schedule.global, valid_until })
+            at.min(checked + 15.0*MINUTE).min(w.observed_at + 15.0*MINUTE));
+    Some(AnnouncementScenario { at, exact, estimated, url: schedule.url.clone(), superseded, global: schedule.global, valid_until })
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
@@ -246,7 +249,7 @@ pub fn parse_announcement(id: &str, body: &Value, previous: Option<&Feed>, now: 
         let in_time = at > now && at < now + 7.0 * DAY && said <= now && said > now - 7.0 * DAY;
         let broad = |v: &Value| v.is_null() || v.as_str().is_some_and(|x|
             ["global","all","everyone","all accounts","all users"].contains(&x.to_ascii_lowercase().as_str()));
-        let scenario_eligible = raw_said.is_some() && precision=="exact" && id == "codex" &&
+        let scenario_eligible = raw_said.is_some() && (precision=="exact" || precision=="by"&&estimate_at.is_some()) && id == "codex" &&
             ["regular","global"].contains(&first(next, &["reset_type","type"]).as_str().unwrap_or("")) &&
             ["scheduled","announced","confirmed"].contains(&next["status"].as_str().unwrap_or("")) &&
             ["scope","plans","tiers","eligible_plans","eligiblePlans","membership"]
@@ -268,8 +271,8 @@ pub fn keep_announcement(previous: Option<&Feed>, now: f64) -> Feed {
         card: old.card.filter(|c| c.expires_at.is_some_and(|t| t > now)),
         scheduled: old.scheduled.flatten().filter(|s| s.at > now).map(|mut s| {
             if s.precision.is_none(){s.precision=Some("unknown".into());}
-            s.scenario_eligible&=s.precision.as_deref()==Some("exact");
-            s.estimate_at=s.estimate_at.filter(|t|s.precision.as_deref()==Some("by")&&*t>now&&*t<s.at);
+            s.scenario_eligible&=s.precision.as_deref()==Some("exact")||s.precision.as_deref()==Some("by")&&s.estimate_at.is_some_and(|t|t.is_finite()&&t<s.at);
+            s.estimate_at=s.estimate_at.filter(|t|s.precision.as_deref()==Some("by")&&t.is_finite()&&*t<s.at);
             Some(s)
         }),
     }
@@ -304,8 +307,9 @@ pub fn detect_events(
         let latest = feed.and_then(|f| f.latest.as_ref());
         let card = feed.and_then(|f| f.card.as_ref());
         let promise = feed.and_then(|f| f.scheduled.as_ref());
-        let none_planned = promise == Some(&None);
-        let schedule=promise.and_then(|s|s.as_ref());
+        let retired=p.id=="codex"&&p.announcement_scenario.as_ref().is_some_and(|s|s.superseded||s.estimated&&s.at<=now);
+        let none_planned = !retired&&promise == Some(&None);
+        let schedule=promise.and_then(|s|s.as_ref()).filter(|_|!retired);
         let scheduled=schedule.map(|s|s.at);
         let live = p.status == "live";
         // Credits share the selected account reading's timestamp. Do not consume
@@ -390,7 +394,7 @@ pub fn detect_events(
                 } else if scheduled.is_some() && scheduled != old.scheduled {
                     found.push(Event { reset_at: scheduled, schedule_precision:Some(schedule.and_then(|s|s.precision.clone()).unwrap_or_else(||"unknown".into())), schedule_estimate:schedule.and_then(|s|s.estimate_at), budget_from, budget_to, ..event("scheduled") });
                 } else if let Some(at) = old.scheduled {
-                    let kind = if at < now - HOUR / 2.0 {
+                    let kind = if !retired && at < now - HOUR / 2.0 {
                         Some("schedule-missed")
                     } else if at > now && none_planned {
                         Some("schedule-cancelled")
@@ -440,6 +444,7 @@ pub fn detect_events(
         } else if feeds.is_some() && current.seen.is_none() {
             current.seen = Some(None);
         }
+        if retired {current.scheduled=None;current.schedule_precision=None;}
         if let Some(s)=schedule {current.scheduled=Some(s.at);current.schedule_precision=Some(s.precision.clone().unwrap_or_else(||"unknown".into()));}
     }
 

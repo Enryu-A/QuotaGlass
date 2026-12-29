@@ -86,7 +86,7 @@ pub(crate) fn announcement_epoch(value:&Value)->Option<f64>{
     }
     epoch_ms(value).filter(|v|v.is_finite())
 }
-pub(crate) fn schedule_timing(id:&str,next:&Value,last:&Value,latest_at:Option<f64>,latest_regular:bool,latest_url:Option<&str>,at:f64,said:f64,now:f64)->(&'static str,Option<f64>){
+pub(crate) fn schedule_timing(id:&str,next:&Value,last:&Value,latest_at:Option<f64>,latest_regular:bool,latest_url:Option<&str>,at:f64,said:f64,_now:f64)->(&'static str,Option<f64>){
     let lines=texts(next);let words=lines.join(" ");
     let explicit_by=next["scheduled_for"].is_null()&&!next["expectedBy"].is_null()||
         next["precision"]=="by"||next["time_precision"]=="by"||has_by(&words);
@@ -111,7 +111,7 @@ pub(crate) fn schedule_timing(id:&str,next:&Value,last:&Value,latest_at:Option<f
         if let [c]=candidates.as_slice(){
             let actual=latest_at.and_then(|t|local_day(t,"pt"));
             if let (Some(old),Some(guess),Some(latest))=(actual.and_then(|d|pacific_at(d,c.minute)),target.and_then(|d|pacific_at(d,c.minute)),latest_at){
-                if wall_minute(old,c.zone)==Some(c.minute)&&latest>=old&&latest-old<=30.*MINUTE&&guess>now&&guess<at{estimate=Some(guess);}
+                if wall_minute(old,c.zone)==Some(c.minute)&&latest>=old&&latest-old<=30.*MINUTE&&guess<at{estimate=Some(guess);}
             }
         }
     }

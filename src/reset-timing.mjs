@@ -73,7 +73,7 @@ export function scheduleTiming(id,next,last,latest,at,said,now){
   if(candidates.length===1){
    const c=candidates[0], actual=localDay(latest.at);
    const old=pacificAt(actual,c.minute), guess=pacificAt(targetDay,c.minute);
-   if(old!=null&&guess!=null&&wallMinute(old,c.zone)===c.minute&&latest.at>=old&&latest.at-old<=30*MINUTE&&guess>now&&guess<at)estimateAt=guess;
+   if(old!=null&&guess!=null&&wallMinute(old,c.zone)===c.minute&&latest.at>=old&&latest.at-old<=30*MINUTE&&guess<at)estimateAt=guess;
   }
  }
  return {precision:explicitBy||dated?'by':'unknown',estimateAt};

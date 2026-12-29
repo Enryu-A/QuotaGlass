@@ -74,7 +74,7 @@ import Foundation
         let emptyGlobal = try snapshot(remaining:0,global:true,hasPlan:true)
         precondition(emptyGlobal.currentNotice(empty, now: now) != nil)
         let provider=global.providers[0], w=provider.windows[0]
-        precondition(planningCaption(provider,window:w,now:now)==compactResetClock(now+600000,now:now))
+        precondition(planningCaption(provider,window:w,now:now)=="预计"+compactResetClock(now+600000,now:now))
         precondition(planningCaption(provider,window:w,now:now+600001) != compactResetClock(now+600000,now:now+600001))
         precondition(w.resetAt == cycle && w.remaining == 86 && w.plan?.budgetToday == 1)
         let activeReading=Reading(provider,event:nil,now:now)
@@ -82,7 +82,7 @@ import Foundation
             if case .note(let title, _) = line { return title }
             return nil
         }
-        precondition(activeTitles.contains("预计重置") && activeTitles.contains("常规重置") && activeTitles.contains("周额可用"))
+        precondition(activeTitles.contains("预计重置") && !activeTitles.contains("常规重置") && !activeTitles.contains("周额可用"))
         precondition(!activeTitles.contains("今天建议最多再用"))
         let expiredReading=Reading(provider,event:nil,now:now+600001)
         precondition(expiredReading.notes.contains { if case .note("今天建议最多再用", _) = $0 { return true }; return false })

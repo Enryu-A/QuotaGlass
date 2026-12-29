@@ -42,7 +42,7 @@ export function parseAnnouncement(id, body, previous = null, now = Date.now()) {
   const inactive = ['possible','cancelled','canceled','withdrawn','revoked','aborted'].includes(String(next?.status??'').trim().toLowerCase());
   const scheduled = next && official(link) && (next.reset_type ?? next.type) !== 'banked' && !inactive
     && when > now && when < now + 7 * DAY && said <= now && said > now - 7 * DAY
-    ? { at: when, url: link, checkedAt: now, ...timing, scenarioEligible: rawSaid != null && timing.precision === 'exact' && id === "codex" && scenarioEligible(next), global: (next.reset_type ?? next.type) === "global" || ["global","all","everyone","all accounts","all users"].includes(String(next.scope??"").toLowerCase()) }
+    ? { at: when, url: link, checkedAt: now, ...timing, scenarioEligible: rawSaid != null && (timing.precision === 'exact' || timing.precision === 'by' && Number.isFinite(timing.estimateAt)) && id === "codex" && scenarioEligible(next), global: (next.reset_type ?? next.type) === "global" || ["global","all","everyone","all accounts","all users"].includes(String(next.scope??"").toLowerCase()) }
     : null;
   return { latest, card, scheduled };
 }
@@ -83,11 +83,17 @@ function explicitRestriction(next) {
 // Only a display scenario using the current weekly balance; never fed into forecast or bankedPlan.
 export function announcementScenario(provider, schedule, previous, now) {
   const exact=schedule?.precision==='exact'&&schedule?.scenarioEligible===true;
-  const displayOnly=schedule?.precision==='by'&&Number.isFinite(schedule.estimateAt)&&schedule.estimateAt<schedule.at;
-  if (provider.id !== 'codex' || (!exact&&!displayOnly) || !(schedule.at > now) ||
+  if (provider.id !== 'codex' || !(schedule?.at > now) ||
       !Number.isFinite(schedule.checkedAt) || schedule.checkedAt > now) return null;
   const old = previous?.announcementScenario;
-  const same = old?.at === schedule.at && old?.url === schedule.url;
+  const same = old?.url === schedule.url && previous?.scheduledReset===schedule.at;
+  const inferred=schedule.precision==='by'&&Number.isFinite(schedule.estimateAt)&&schedule.estimateAt<schedule.at;
+  const eligible=inferred&&schedule.scenarioEligible===true;
+  // A tracker may update its latest-reset post and lose the clock anchor after
+  // the same announcement has already landed. Keep the old identity, never its permission.
+  const estimated=!exact&&(eligible||same&&old.estimated===true);
+  const at=eligible?schedule.estimateAt:estimated?old.at:schedule.at;
+  if(!exact&&!estimated)return null;
   const weeks = provider.windows.filter(w => w.durationMinutes === 10080);
   const w = weeks.length === 1 ? weeks[0] : null;
   const before = previous?.windows?.find(x => x.id === w?.id);
@@ -95,9 +101,9 @@ export function announcementScenario(provider, schedule, previous, now) {
     provider.status === 'live' && before && w && w.observedAt > before.observedAt &&
     (Math.abs(w.resetAt - before.resetAt) > 120000 || (w.remaining >= 95 && w.remaining - before.remaining >= 20)));
   const fresh = provider.status === 'live' && w && Number.isFinite(w.observedAt) && w.observedAt <= now &&
-    w.resetAt > schedule.at && Number.isFinite(w.remaining) && w.remaining >= 0 && w.remaining <= 100;
-  return { at: schedule.at, url: schedule.url, exact, global: schedule.global===true, superseded: !!superseded,
-    validUntil: exact && fresh && !superseded ? Math.min(schedule.at, schedule.checkedAt + 15*60000, w.observedAt + 15*60000) : 0 };
+    !w.resetUnknown && w.resetAt > at && Number.isFinite(w.remaining) && w.remaining >= 0 && w.remaining <= 100;
+  return { at, url: schedule.url, exact, ...(estimated?{estimated:true}:{}), global: schedule.global===true, superseded: !!superseded,
+    validUntil: (exact||eligible) && fresh && !superseded && at>now ? Math.min(at, schedule.checkedAt + 15*60000, w.observedAt + 15*60000) : 0 };
 }
 
 const NEWS_PAUSE = 4 * 60_000;
@@ -112,8 +118,8 @@ export async function readAnnouncements(previous, askedAt = 0, now = Date.now())
     latest: old?.latest ?? null,
     card: old?.card?.expiresAt > now ? old.card : null,
     scheduled: old?.scheduled?.at > now ? {...old.scheduled, precision:old.scheduled.precision??'unknown',
-      scenarioEligible:old.scheduled.precision==='exact'&&old.scheduled.scenarioEligible===true,
-      estimateAt:old.scheduled.precision==='by'&&old.scheduled.estimateAt>now&&old.scheduled.estimateAt<old.scheduled.at?old.scheduled.estimateAt:null} : undefined,
+      scenarioEligible:(old.scheduled.precision==='exact'||old.scheduled.precision==='by'&&Number.isFinite(old.scheduled.estimateAt)&&old.scheduled.estimateAt<old.scheduled.at)&&old.scheduled.scenarioEligible===true,
+      estimateAt:old.scheduled.precision==='by'&&Number.isFinite(old.scheduled.estimateAt)&&old.scheduled.estimateAt<old.scheduled.at?old.scheduled.estimateAt:null} : undefined,
   });
   const legacy=Object.values(previous??{}).some(x=>x?.scheduled?.at>now&&!x.scheduled.precision);
   const isRecent = !legacy && askedAt <= now && now - askedAt < NEWS_PAUSE;
@@ -156,7 +162,10 @@ export function detectEvents({ providers, announcements, baseline, events = [], 
       const ids=new Set(p.windows.map(w=>w.id));
       for(const id of Object.keys(current.windows))if(!ids.has(id))delete current.windows[id];
     }
-    const { latest = null, card = null, scheduled } = announcements?.[p.id] ?? {};
+    const { latest = null, card = null, scheduled:rawSchedule } = announcements?.[p.id] ?? {};
+    const scenario=p.announcementScenario;
+    const retired=p.id==='codex'&&(scenario?.superseded||scenario?.estimated===true&&scenario.at<=now);
+    const scheduled=retired?undefined:rawSchedule;
     const add = (kind, extra = {}) => found.push({ id: `${p.id}:${kind}:${now}`, provider: p.id, kind, at: now, ...extra });
     const main = longest(p.windows);
     const live = p.status === 'live';
@@ -208,7 +217,7 @@ export function detectEvents({ providers, announcements, baseline, events = [], 
         add(latest.type === 'banked' ? 'card-announced' : 'announcement', { expiresAt: latest.expiresAt ?? null });
       } else if (scheduled && scheduled.at !== old.scheduled) {
         add('scheduled', { resetAt: scheduled.at, schedulePrecision: scheduled.precision??'unknown', scheduleEstimate: scheduled.estimateAt??null, ...budget });
-      } else if (old.scheduled && old.scheduled < now - HOUR / 2) {
+      } else if (!retired && old.scheduled && old.scheduled < now - HOUR / 2) {
         if(old.schedulePrecision==='exact') add('schedule-missed', { resetAt: old.scheduled, schedulePrecision:'exact', ...budget });
         delete current.scheduled; delete current.schedulePrecision;
       } else if (old.scheduled > now && scheduled === null) {
@@ -245,6 +254,7 @@ export function detectEvents({ providers, announcements, baseline, events = [], 
     }
     if (latest) current.seen = latest.id;
     else if (announcements && current.seen === undefined) current.seen = null;
+    if (retired) {delete current.scheduled;delete current.schedulePrecision;}
     if (scheduled) { current.scheduled = scheduled.at; current.schedulePrecision=scheduled.precision??'unknown'; }
   }
 

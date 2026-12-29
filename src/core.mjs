@@ -86,20 +86,19 @@ export function dailyPace(w, old, history, now, scenario, live) {
  if(!live || !finite(w.observedAt) || w.observedAt>now || now-w.observedAt>=15*60000 || w.observedAt<dayStart ||
     !finite(w.remaining)||w.remaining<0||w.remaining>100||!finite(w.resetAt)||w.resetAt<=now)
    return sameDay&&sameCycle?previous:null;
- const early=scenario?.exact===true&&!scenario.superseded&&scenario.at>now&&scenario.validUntil>now&&scenario.at<w.resetAt;
+ const early=(scenario?.exact===true||scenario?.estimated===true)&&!scenario.superseded&&scenario.at>now&&scenario.validUntil>now&&scenario.at<w.resetAt;
  const horizon=early?scenario.at:w.resetAt;
- const sameHorizon=finite(previous?.horizon)&&previous.early===!!early&&Math.abs(previous.horizon-horizon)<=120000;
  const correction=finite(old?.remaining)&&w.remaining>old.remaining&&w.observedAt>old.observedAt;
- if(sameDay&&sameCycle&&sameHorizon&&!correction&&finite(previous.targetReserve)&&
+ if(sameDay&&sameCycle&&!correction&&finite(previous.targetReserve)&&
     previous.targetReserve>=0&&previous.targetReserve<=100&&finite(previous.anchorAt)&&previous.anchorAt>=dayStart&&
     previous.anchorAt<=w.observedAt&&finite(previous.anchorRemaining)&&previous.anchorRemaining>=previous.targetReserve&&
     previous.anchorRemaining<=100){
   // Refresh the stored reserve using its existing real anchor (also migrates older hourly plans).
-  return {...previous,targetReserve:weeklyDayReserve(previous.anchorRemaining,previous.anchorAt,previous.horizon,now)};
+  return {...previous,horizon,early:!!early,targetReserve:weeklyDayReserve(previous.anchorRemaining,previous.anchorAt,horizon,now)};
  }
- // Re-plan from current balance if a previously usable announcement was
- // cancelled/late. Otherwise, prefer the first real observation of this day.
- const samples=correction||previous&&!sameHorizon?[]:history.filter(x=>x.id===w.id&&
+ // Horizon changes preserve the actual day anchor; a real balance correction
+ // or new account cycle alone starts a fresh baseline.
+ const samples=correction?[]:history.filter(x=>x.id===w.id&&
    Math.abs(x.resetAt-w.resetAt)<=120000&&finite(x.observedAt)&&x.observedAt>=dayStart&&x.observedAt<w.observedAt&&
    finite(x.used)&&x.used>=0&&x.used<=100).sort((a,b)=>a.observedAt-b.observedAt);
  let begin=0;for(let i=1;i<samples.length;i++)if(samples[i].used<samples[i-1].used)begin=i;

@@ -1063,13 +1063,13 @@ final class PanelView: NSView {
         row.size.height = Metrics.line
         if Metrics.isWide(openWidth) {
             row.size.width = (width - Metrics.gap) / 2
-            draw(reading.windows, of: reading.id, from: row, now: now)
+            draw(reading.windows, of: reading.id, from: row, now: now, conditionalResetAt: reading.conditionalResetAt)
             row.origin.x += row.width + Metrics.gap
-            draw(reading.notes, of: reading.id, from: row, now: now)
-        } else { draw(reading.windows + reading.notes, of: reading.id, from: row, now: now) }
+            draw(reading.notes, of: reading.id, from: row, now: now, conditionalResetAt: reading.conditionalResetAt)
+        } else { draw(reading.windows + reading.notes, of: reading.id, from: row, now: now, conditionalResetAt: reading.conditionalResetAt) }
     }
 
-    private func draw(_ lines: [Reading.Line], of provider: String, from first: NSRect, now: Double) {
+    private func draw(_ lines: [Reading.Line], of provider: String, from first: NSRect, now: Double, conditionalResetAt: Double? = nil) {
         let windows: [Quota] = lines.compactMap { line in
             if case .window(let quota) = line { return quota }
             return nil
@@ -1077,10 +1077,14 @@ final class PanelView: NSView {
         func width(_ value: String, _ size: Double, _ weight: NSFont.Weight) -> Double {
             Lettering.line(value, size: size, weight: weight, color: .paper).size().width
         }
+        func resetCaption(_ q:Quota) -> String {
+            if q.durationMinutes == 10080, let at=conditionalResetAt { return "预计" + compactResetClock(at,now:now) }
+            return countdown(q.resetAt, now: now) + "重置"
+        }
         let columns = DetailQuotaColumns.fit(width: first.width,
             titles: windows.map { width($0.name, 13.5, .bold) },
             values: windows.map { width(percent($0.remaining), Lettering.size(of: percent($0.remaining)), .bold) },
-            captions: windows.map { width(countdown($0.resetAt, now: now) + "重置", 13.5, .medium) })
+            captions: windows.map { width(resetCaption($0), 13.5, .medium) })
         var row = first
         for line in lines {
             switch line {
@@ -1093,7 +1097,7 @@ final class PanelView: NSView {
                     text(value, in: NSRect(x: row.minX + columns.valueOffset, y: row.minY, width: columns.valueWidth, height: row.height),
                          size: Lettering.size(of: value), weight: .bold, side: .right,
                          color: quota.remaining <= 10 ? .lowText : .paper, beside: 13.5)
-                    let caption = countdown(quota.resetAt, now: now) + "重置"
+                    let caption = resetCaption(quota)
                     let fitted = max(11.5, min(13.5, 13.5 * columns.captionWidth / max(1, width(caption, 13.5, .medium))))
                     text(caption, in: NSRect(x: row.minX + columns.captionOffset, y: row.minY, width: columns.captionWidth, height: row.height),
                          size: fitted, side: Metrics.isWide(openWidth) ? .left : .right, opacity: 0.86, beside: 13.5)

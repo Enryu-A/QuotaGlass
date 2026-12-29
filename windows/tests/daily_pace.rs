@@ -28,18 +28,18 @@ fn w(left:f64,t:f64,reset:f64)->Quota{
  let corrected=daily_pace(&old,None,&[w(69.,start+HOUR,reset),w(40.,now-2.*HOUR,reset),w(74.,now-HOUR,reset)],now,None,true).unwrap();
  assert_eq!(corrected.anchor_remaining,74.);
 }
-#[test] fn scenario_zero_then_rebaseline_actual_balance_on_expiry() {
+#[test] fn scenario_zero_then_preserve_actual_day_anchor_on_expiry() {
  let (now,_,reset)=sample();
  let mut old=w(60.,now,reset);
  old.daily_pace=daily_pace(&old,None,&[],now,None,true);
- let s=AnnouncementScenario{exact:true,at:at_hour(local(now).day+1,8),url:"test".into(),global:false,superseded:false,valid_until:now+HOUR};
+ let s=AnnouncementScenario{estimated:false,exact:true,at:at_hour(local(now).day+1,8),url:"test".into(),global:false,superseded:false,valid_until:now+HOUR};
  let mut later=w(58.,now+1000.,reset);
  later.daily_pace=daily_pace(&later,Some(&old),&[],now+1000.,Some(&s),true);
  assert_eq!(later.daily_pace.as_ref().unwrap().target_reserve,0.);
  assert!(later.daily_pace.as_ref().unwrap().early);
  let next=w(12.,now+2.*HOUR,reset);
  let missed=daily_pace(&next,Some(&later),&[old],now+2.*HOUR,Some(&s),true).unwrap();
- assert_eq!(missed.anchor_remaining,12.);
+ assert_eq!(missed.anchor_remaining,60.);
  assert!(!missed.early);
  assert!(missed.target_reserve>0.);
 }
@@ -99,7 +99,7 @@ fn w(left:f64,t:f64,reset:f64)->Quota{
  let (_,start,_)=sample();
  let at=start+8.*HOUR;
  let mut a=w(84.,at,at+7.*24.*HOUR);
- let mut s=AnnouncementScenario{exact:true,at:at+30.*HOUR,url:"test".into(),global:true,superseded:false,valid_until:at+15.*60000.};
+ let mut s=AnnouncementScenario{estimated:false,exact:true,at:at+30.*HOUR,url:"test".into(),global:true,superseded:false,valid_until:at+15.*60000.};
  assert_eq!(a.budget(),Some(12.));
  let p=daily_pace(&a,None,&[],at,Some(&s),true).unwrap();
  assert_eq!(p.target_reserve,42.);

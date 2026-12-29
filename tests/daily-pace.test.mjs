@@ -36,17 +36,17 @@ test('history correction and confirmed reset rebaseline instead of reviving old 
  const sameCycle=w(65,now+HOUR);
  assert.equal(pace(sameCycle,{...old,dailyPace:prior},[w(90,dayStart+HOUR)],now+HOUR).anchorRemaining,65);
 });
-test('valid early reset sets target zero; expiry/cancellation replans actual balance',()=>{
+test('valid early reset sets target zero; cancellation preserves real day anchor',()=>{
  const old=w(60);const prior=pace(old);
  const scenario={exact:true,at:dayEnd+8*HOUR,validUntil:now+HOUR,superseded:false};
  const event=pace(w(58,now+1000),{...old,dailyPace:prior},[],now+1000,scenario);
  assert.equal(event.early,true);
  assert.equal(event.targetReserve,0);
  assert.equal(event.horizon,scenario.at);
- assert.equal(event.anchorRemaining,58);
+ assert.equal(event.anchorRemaining,60);
  const missed=pace(w(12,now+2*HOUR),{...w(58,now+1000),dailyPace:event},[w(60,dayStart+1000)],now+2*HOUR,scenario);
  assert.equal(missed.early,false);
- assert.equal(missed.anchorRemaining,12);
+ assert.equal(missed.anchorRemaining,60);
  assert.equal(missed.horizon,reset);
  assert.ok(missed.targetReserve>0);
 });

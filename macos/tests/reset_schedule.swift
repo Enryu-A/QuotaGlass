@@ -50,7 +50,38 @@ import Foundation
         let byReading=Reading(by,event:nil,now:now)
         precondition(byReading.notes.contains { if case .note("常规重置", _) = $0 {return true}; return false })
         precondition(byReading.notes.contains { if case .note("预计重置", let text) = $0 {return text.hasSuffix("（推算）")}; return false })
-        precondition(byReading.dial.hands[0].caption.hasPrefix("预计"))
+        precondition(!byReading.dial.hands[0].caption.hasPrefix("预计"))
+        let estimate=now+8*hour
+        let start=Calendar.current.startOfDay(for:Date(timeIntervalSince1970:now/1000))
+        let end=Calendar.current.date(byAdding:.day,value:1,to:start)!
+        var withPace=week
+        withPace["dailyPace"]=["dayStart":start.timeIntervalSince1970*1000,"dayEnd":end.timeIntervalSince1970*1000,
+            "resetAt":now+48*hour,"horizon":estimate,"early":true,"anchorAt":now,"anchorRemaining":50,"targetReserve":0] as [String:Any]
+        var predicted=try provider("codex",[withPace])
+        predicted.scheduledReset=by.scheduledReset
+        predicted.scheduledResetPrecision="by";predicted.scheduledResetEstimate=estimate
+        let scenario=try JSONDecoder().decode(AnnouncementScenario.self,from:JSONSerialization.data(withJSONObject:[
+            "at":estimate,"validUntil":now+900000,"superseded":false,"global":false,"exact":false,"estimated":true]))
+        predicted.announcementScenario=scenario
+        let planned=Reading(predicted,event:nil,now:now)
+        precondition(planned.conditionalResetAt==estimate && planned.dial.hands[0].caption.hasPrefix("预计"))
+        precondition(planned.notes.contains {if case .note("若重置，今天可用","50%")=$0{return true};return false})
+        precondition(upcomingReset(predicted,now:now,calendar:utc)?.at==estimate)
+        precondition(!planned.notes.contains {if case .note("常规重置",_)=$0{return true};return false})
+        precondition(predicted.windows[0].resetAt==now+48*hour && predicted.windows[0].remaining==50)
+        let expired=Reading(predicted,event:nil,now:estimate+1000)
+        precondition(expired.conditionalResetAt==nil)
+        precondition(expired.notes.contains {if case .note("常规重置",_)=$0{return true};return false})
+        precondition(!expired.notes.contains {if case .note("预计重置",_)=$0{return true};return false})
+        var completed=try provider("codex",[window("w",176,10080)])
+        completed.scheduledReset=predicted.scheduledReset
+        completed.scheduledResetPrecision="by"
+        completed.announcementScenario=try JSONDecoder().decode(AnnouncementScenario.self,from:JSONSerialization.data(withJSONObject:[
+            "at":estimate,"validUntil":0,"superseded":true,"global":false,"exact":false,"estimated":true]))
+        let landed=Reading(completed,event:nil,now:now)
+        precondition(landed.conditionalResetAt==nil)
+        precondition(landed.notes.contains {if case .note("常规重置",_)=$0{return true};return false})
+        precondition(!landed.notes.contains {if case .note("预计重置",_)=$0{return true};return false})
         by.scheduledResetPrecision=nil
         let legacyReading=Reading(by,event:nil,now:now)
         precondition(legacyReading.notes.contains { if case .note("预计重置", "时间未定") = $0 {return true}; return false })

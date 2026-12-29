@@ -68,6 +68,7 @@ pub fn current_notice(e: &Event, providers: &[Provider], now: f64) -> Option<Eve
             still.then(|| Event { left:Some(w.remaining), reset_at:w.known_reset(),
                 runs_out_at:if trusted {w.runs_out_at()} else {None}, ..e.clone() })
         },
+        "scheduled" if e.provider=="codex" => p.filter(|p|e.reset_at.is_some_and(|t|t>now&&p.scheduled_reset==Some(t)) && !p.announcement_scenario.as_ref().is_some_and(|s|s.superseded||s.estimated&&s.at<=now)).map(|_|e.clone()),
         "card-expiring" => p.filter(|p| p.windows.iter().any(|w| fresh(w,now)) &&
             p.bank_plan.as_ref().is_some_and(|b| b.count>0 && b.expires_at==e.expires_at &&
                 b.expires_at.is_some_and(|t| t>now))).map(|_|e.clone()),

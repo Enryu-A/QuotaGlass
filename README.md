@@ -7,12 +7,12 @@
 <p align="center">剩余 5 小时 / 周额度、重置倒计时、每日建议用量</p>
 
 <p align="center">
-  <a href="https://github.com/Jay1023CN/QuotaGlass/releases/download/v0.6.21/QuotaGlass-Windows-x64.exe"><img src="docs/readme/download-windows.png" width="160" alt="下载 Windows x64"></a>
+  <a href="https://github.com/Jay1023CN/QuotaGlass/releases/download/v0.6.22/QuotaGlass-Windows-x64.exe"><img src="docs/readme/download-windows.png" width="160" alt="下载 Windows x64"></a>
   &nbsp;
-  <a href="https://github.com/Jay1023CN/QuotaGlass/releases/download/v0.6.21/QuotaGlass-macOS-arm64.zip"><img src="docs/readme/download-macos.png" width="160" alt="下载 macOS arm64"></a>
+  <a href="https://github.com/Jay1023CN/QuotaGlass/releases/download/v0.6.22/QuotaGlass-macOS-arm64.zip"><img src="docs/readme/download-macos.png" width="160" alt="下载 macOS arm64"></a>
 </p>
 
-<p align="center">Windows v0.6.21 · macOS v0.6.21</p>
+<p align="center">Windows v0.6.22 · macOS v0.6.22</p>
 
 <p align="center">简体中文 · <a href="README.en.md">English</a> · <a href="https://github.com/Jay1023CN/QuotaGlass/releases">所有版本</a> · <a href="LICENSE">MIT</a></p>
 
@@ -30,8 +30,8 @@ QuotaGlass 常驻桌面，点开表盘看额度明细；用完收起，不必切
 
 | 平台 | 安装包 | 运行条件 |
 |---|---|---|
-| macOS | [v0.6.21 · ZIP](https://github.com/Jay1023CN/QuotaGlass/releases/download/v0.6.21/QuotaGlass-macOS-arm64.zip) | Apple 芯片，macOS 14+，[Node.js](https://nodejs.org/) 20+ |
-| Windows | [v0.6.21 · EXE](https://github.com/Jay1023CN/QuotaGlass/releases/download/v0.6.21/QuotaGlass-Windows-x64.exe) | Windows 10/11 x64；无须 Node.js 或 .NET |
+| macOS | [v0.6.22 · ZIP](https://github.com/Jay1023CN/QuotaGlass/releases/download/v0.6.22/QuotaGlass-macOS-arm64.zip) | Apple 芯片，macOS 14+，[Node.js](https://nodejs.org/) 20+ |
+| Windows | [v0.6.22 · EXE](https://github.com/Jay1023CN/QuotaGlass/releases/download/v0.6.22/QuotaGlass-Windows-x64.exe) | Windows 10/11 x64；无须 Node.js 或 .NET |
 
 **macOS：** 解压后将 `QuotaGlass.app` 放入“应用程序”并打开。应用未经过苹果公证，请先确认下载来源；首次打开如被拦截，可在“系统设置 → 隐私与安全性”选择“仍要打开”。
 

@@ -111,7 +111,8 @@ struct AnnouncementScenario: Decodable {
     var global: Bool?
     // Missing precision in an older state file is not evidence of an exact clock.
     var exact: Bool?
-    func valid(now: Double) -> Bool { exact == true && !superseded && validUntil.isFinite && at.isFinite && validUntil > now && at > now }
+    var estimated: Bool?
+    func valid(now: Double) -> Bool { (exact == true || estimated == true) && !superseded && validUntil.isFinite && at.isFinite && validUntil > now && at > now }
 }
 
 
@@ -252,7 +253,7 @@ struct Snapshot: Decodable {
             case "empty": guard w.remaining == 0 else { return nil }
             default:
                 guard w.remaining > 15 && trusted else { return nil }
-                if let scenario = provider?.announcementScenario, scenario.global == true,
+                if let scenario = provider?.announcementScenario, scenario.global == true, scenario.exact == true,
                    provider?.id == "codex", w.durationMinutes == 10080, scenario.valid(now: now),
                    let eta, eta >= scenario.at { return nil }
             }
@@ -264,6 +265,10 @@ struct Snapshot: Decodable {
         case "scheduled":
             // An expired cached schedule must not replay as an impending reset.
             guard let reset = event.resetAt, reset.isFinite, reset > now else { return nil }
+            if event.provider == "codex" {
+                guard let provider, provider.scheduledReset == reset, provider.announcementScenario?.superseded != true,
+                      !(provider.announcementScenario?.estimated == true && provider.announcementScenario!.at <= now) else {return nil}
+            }
             return event
         case "card-expiring":
             guard let bank = provider?.bankPlan, let expires = bank.expiresAt,
@@ -398,7 +403,7 @@ func upcomingReset(_ provider: Provider, now: Double, calendar: Calendar = .curr
     }
     let weeks = valid.filter { $0.durationMinutes == 10080 }
     let global = provider.announcementScenario.flatMap { scenario in
-        provider.id == "codex" && scenario.global == true && scenario.at.isFinite && scenario.validUntil.isFinite && scenario.valid(now: now) && weeks.count == 1 && scenario.at < weeks[0].resetAt ? scenario.at : nil
+        provider.id == "codex" && (scenario.global == true || scenario.estimated == true) && scenario.at.isFinite && scenario.validUntil.isFinite && scenario.valid(now: now) && weeks.count == 1 && scenario.at < weeks[0].resetAt ? scenario.at : nil
     }
     let dates = valid.map { w -> (Double, Bool) in
         if w.durationMinutes == 10080, let global { return (global, true) }
@@ -435,6 +440,7 @@ struct Reading: Identifiable {
     let name: String
     let headline: Quota?
     let nextReset: NextReset?
+    let conditionalResetAt: Double?
     let isStale: Bool
     /// Has been read at least once. Others stay out of the way.
     let isConnected: Bool
@@ -451,6 +457,7 @@ struct Reading: Identifiable {
         isStale = provider.status == "stale"
         isConnected = !provider.windows.isEmpty
         nextReset = upcomingReset(provider, now: now)
+        conditionalResetAt = provider.windows.first(where: {$0.durationMinutes == 10080}).flatMap {conditionalHorizon(provider, window:$0, now:now)}
 
         let live = provider.windows.filter { $0.resetAt > now }
             .sorted { ($0.durationMinutes ?? 0) < ($1.durationMinutes ?? 0) }
@@ -509,7 +516,7 @@ struct Reading: Identifiable {
         if isStale {
             if !live.isEmpty { lines.append(.note("上次读到的数据，还没更新", "")) }
         } else {
-            if let w = budgetWindow, let projection = weeklyProjection(provider, window: w, now: now) {
+            if let w = budgetWindow, conditionalHorizon(provider,window:w,now:now) == nil, let projection = weeklyProjection(provider, window: w, now: now) {
                 lines.append(projection < 0
                     ? .note("重置前预计缺口", String(format: "约 %.1f 个百分点", -projection))
                     : .note("预计重置余量", percent(projection)))
@@ -527,10 +534,11 @@ struct Reading: Identifiable {
             } else if budgetWindow?.durationMinutes != 10080, budgetWindow?.plan?.state == "lasts-to-reset" {
                 lines.append(.note("照现在的速度", "够用到重置"))
             }
-            if let w = budgetWindow, let pace = activePace(provider, window: w, now: now), !pace.early {
-                lines.append(.note("日末保留（基线后）", percent(pace.targetReserve)))
-                lines.append(.note(w.remaining < pace.targetReserve - 0.5 ? "已超计划线" : "计划内还可用", percent(max(0,w.remaining-pace.targetReserve))))
-            } else if provider.announcementScenario?.valid(now: now) != true,
+            if let w = budgetWindow, let pace = activePace(provider, window: w, now: now) {
+                if pace.early { lines.append(.note("若重置，今天可用", percent(max(0,w.remaining-pace.targetReserve)))) }
+                else { lines.append(.note("日末保留（基线后）", percent(pace.targetReserve)))
+                lines.append(.note(w.remaining < pace.targetReserve - 0.5 ? "已超计划线" : "计划内还可用", percent(max(0,w.remaining-pace.targetReserve)))) }
+            } else if conditionalResetAt == nil,
                let w = budgetWindow, let budget = displayBudget(provider, window: w, now: now) {
                 // For a day after a reset or a new credit, the plan also says where it came from.
                 let before = event?.budgetFrom.map(percent)
@@ -539,13 +547,17 @@ struct Reading: Identifiable {
                 ))
             }
         }
-        if let text = scheduleText(provider.scheduledReset, precision: provider.scheduledResetPrecision,
+        if provider.announcementScenario?.superseded != true,
+           !(provider.announcementScenario?.estimated == true && provider.announcementScenario!.at <= now),
+           let text = scheduleText(provider.scheduledReset, precision: provider.scheduledResetPrecision,
                                    estimate: provider.scheduledResetEstimate, now: now) {
             lines.append(.note("预计重置", text))
             if let w = live.first(where: { $0.durationMinutes == 10080 }) {
-                lines.append(.note("周额可用", percent(w.remaining)))
-                lines.append(.note("常规重置", resetClock(w.resetAt, now: now)))
+                if conditionalHorizon(provider,window:w,now:now) == nil { lines.append(.note("常规重置", resetClock(w.resetAt, now: now))) }
             }
+        }
+        else if provider.id == "codex", provider.status == "live", let w = live.first(where: {$0.durationMinutes == 10080 && $0.resetUnknown != true}) {
+            lines.append(.note("常规重置", resetClock(w.resetAt, now:now)))
         }
         if let bank = provider.bankPlan {
             let expiry = bank.expiresAt.map { $0 > now ? countdown($0, now: now) + "到期" : "已到期" } ?? "到期时间未知"
@@ -614,13 +626,18 @@ func scheduleText(_ at: Double?, precision: String?, estimate: Double?, now: Dou
 func displayBudget(_ provider: Provider, window: Quota, now: Double) -> Double? {
     if window.durationMinutes == 10080 {
         if window.dailyPace?.early == true && activePace(provider, window: window, now: now) == nil { return nil }
-        if let scenario = provider.announcementScenario, scenario.exact != true { return nil }
+        if let scenario = provider.announcementScenario, scenario.exact != true && scenario.estimated != true { return nil }
     }
     guard let budget = window.plan?.budgetToday, budget.isFinite else { return nil }
     return budget
 }
 
 /// The compact line replaces only the weekly clock; account countdown stays in detail.
+func conditionalHorizon(_ provider: Provider, window: Quota, now:Double) -> Double? {
+    guard provider.id == "codex", provider.status == "live", window.durationMinutes == 10080, window.resetUnknown != true,
+          let seen=window.observedAt, seen<=now, now-seen<15*60000, let s=provider.announcementScenario, s.valid(now:now), s.at<window.resetAt else {return nil}
+    return s.at
+}
 func activePace(_ provider: Provider, window: Quota, now: Double) -> DailyPace? {
     guard provider.status == "live", window.durationMinutes == 10080,
           let observed = window.observedAt, observed <= now, now-observed < 15*60000,
@@ -633,7 +650,7 @@ func activePace(_ provider: Provider, window: Quota, now: Double) -> DailyPace? 
     guard let end = clock.date(byAdding:.day,value:1,to:start),
           p.dayStart == start.timeIntervalSince1970*1000, p.dayEnd == end.timeIntervalSince1970*1000 else { return nil }
     let scenario = provider.announcementScenario
-    let early = scenario?.valid(now:now) == true
+    let early = conditionalHorizon(provider,window:window,now:now) != nil
     guard p.early == early, !early || abs(p.horizon-scenario!.at)<=120000 else { return nil }
     return p
 }
@@ -664,15 +681,7 @@ func planningCaption(_ provider: Provider, window: Quota, now: Double) -> String
     let countdown = shortCountdown(window.resetAt, now: now)
     guard provider.status == "live", window.durationMinutes == 10080,
           let seen = window.observedAt, seen <= now, now-seen < 15*60000 else { return countdown }
-    if provider.id == "codex", let scenario=provider.announcementScenario, scenario.valid(now: now) {
-        return compactResetClock(scenario.at,now:now)
-    }
-    if provider.id == "codex", provider.scheduledResetPrecision == "by",
-       let at = provider.scheduledReset, at.isFinite, at > now,
-       let estimate = provider.scheduledResetEstimate, estimate.isFinite,
-       estimate > now, estimate <= at, estimate < window.resetAt {
-        return "预计" + compactResetClock(estimate, now: now)
-    }
+    if let at=conditionalHorizon(provider,window:window,now:now) { return "预计" + compactResetClock(at,now:now) }
     guard let budget = displayBudget(provider, window: window, now: now) else { return countdown }
     let pace=activePace(provider,window:window,now:now)
     let pressure=pace.map {window.remaining < $0.targetReserve-0.5} ?? false

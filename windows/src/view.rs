@@ -79,7 +79,7 @@ pub fn upcoming_reset(p: &Provider, now: f64) -> Option<NextReset> {
         w.reset_at > now && (0.0..100.0).contains(&w.remaining) && w.observed_at.is_finite() &&
         w.observed_at > 0.0 && w.observed_at <= now && now-w.observed_at < 15.*MINUTE).collect();
     let weeks: Vec<_> = valid.iter().filter(|w| w.minutes()==10080).collect();
-    let global = p.announcement_scenario.as_ref().filter(|s| p.id=="codex" && s.global && s.at.is_finite() && s.valid_until.is_finite() &&
+    let global = p.announcement_scenario.as_ref().filter(|s| p.id=="codex" && (s.global||s.estimated) && s.at.is_finite() && s.valid_until.is_finite() &&
         scenario_valid(p, now) && weeks.len()==1 && s.at < weeks[0].reset_at).map(|s|s.at);
     let (at, estimated) = valid.iter().map(|w| if w.minutes()==10080 {global.map_or((w.reset_at,false),|t|(t,true))}else{(w.reset_at,false)})
         .min_by(|a,b|a.0.total_cmp(&b.0).then(a.1.cmp(&b.1)))?;
@@ -151,7 +151,7 @@ impl Reading {
             }
         }
         let row = |w: &&Quota| {
-            let text = [quota_name(w), percent(w.remaining), w.known_reset().map_or("重置时间未知".into(), |t| countdown(t, now) + "重置")];
+            let text = [quota_name(w), percent(w.remaining), if let Some(t)=conditional_horizon(p,w,now){format!("预计{}",compact_reset_clock(t,now))}else{w.known_reset().map_or("重置时间未知".into(), |t| countdown(t, now) + "重置")}];
             Line::Window { text, is_inner: w.minutes() < 10080, is_low: w.remaining <= 10.0 }
         };
         let (mut windows, mut lines): (Vec<Line>, Vec<Line>) = (Vec::new(), Vec::new());
@@ -189,7 +189,7 @@ impl Reading {
             }
         } else {
             let main = if groups.len() > 1 { None } else { live.last() };
-            if let Some((w,projection)) = main.and_then(|w|weekly_projection(p,w,now).map(|v|(*w,v))) {
+            if let Some((w,projection)) = main.filter(|w|conditional_horizon(p,w,now).is_none()).and_then(|w|weekly_projection(p,w,now).map(|v|(*w,v))) {
                 if projection<0.0 {
                     lines.push(note("重置前预计缺口", format!("约 {:.1} 个百分点",-projection)));
                 } else {
@@ -208,10 +208,11 @@ impl Reading {
             } else if main.is_some_and(|w|w.minutes()!=10080&&w.plan.as_ref().is_some_and(|p|p.state=="lasts-to-reset")) {
                 lines.push(note("照现在的速度","够用到重置"));
             }
-            if let Some((w,pace))=main.and_then(|w|active_pace(p,w,now).filter(|p|!p.early).map(|pace|(*w,pace))) {
-                lines.push(note("日末保留（基线后）",percent(pace.target_reserve)));
-                lines.push(note(if w.remaining<pace.target_reserve-0.5 {"已超计划线"}else{"计划内还可用"},percent((w.remaining-pace.target_reserve).max(0.))));
-            } else if let Some(budget) = main.and_then(|w| w.budget()).filter(|_| !scenario_valid(p,now)) {
+            if let Some((w,pace))=main.and_then(|w|active_pace(p,w,now).map(|pace|(*w,pace))) {
+                if pace.early {lines.push(note("若重置，今天可用",percent((w.remaining-pace.target_reserve).max(0.))));}
+                else {lines.push(note("日末保留（基线后）",percent(pace.target_reserve)));
+                lines.push(note(if w.remaining<pace.target_reserve-0.5 {"已超计划线"}else{"计划内还可用"},percent((w.remaining-pace.target_reserve).max(0.))));}
+            } else if let Some(budget) = main.filter(|w|conditional_horizon(p,w,now).is_none()).and_then(|w| w.budget()) {
                 // After a change of plan, say what it was before.
                 let before = event.filter(|e| e.budget_to.map(percent) == Some(percent(budget))).and_then(|e| e.budget_from);
                 let value = match before.map(percent).filter(|b| *b != percent(budget)) {
@@ -221,12 +222,14 @@ impl Reading {
                 lines.push(note("今天建议最多再用", value));
             }
         }
-        if let Some(at) = p.scheduled_reset.filter(|at| *at > now) {
+        if let Some(at) = p.scheduled_reset.filter(|at| *at > now && !p.announcement_scenario.as_ref().is_some_and(|s|s.superseded||s.estimated&&s.at<=now)) {
             lines.push(note("预计重置", announcement_clock(at,p.scheduled_reset_precision.as_deref(),p.scheduled_reset_estimate,now)));
             if let Some(w) = live.iter().find(|w| w.minutes() == 10080) {
-                if scenario_valid(p,now) {lines.push(note("周额可用", percent(w.remaining)));}
-                lines.push(note("常规重置", reset_clock(w.reset_at, now)));
+                if conditional_horizon(p,w,now).is_none() {lines.push(note("常规重置", reset_clock(w.reset_at, now)));}
             }
+        }
+        else if p.id=="codex"&&p.status=="live" {
+            if let Some(w)=live.iter().find(|w|w.minutes()==10080&&!w.reset_unknown){lines.push(note("常规重置",reset_clock(w.reset_at,now)));}
         }
         if let Some(bank) = &p.bank_plan {
             let expiry = bank.expires_at.map_or("到期时间未知".into(), |t| if t > now { countdown(t, now) + "到期" } else { "已到期".into() });
@@ -309,11 +312,6 @@ pub fn announcement_clock(at:f64,precision:Option<&str>,estimate:Option<f64>,now
         _ => "时间未定".into(),
     }
 }
-fn forecast_clock(p:&Provider,w:&Quota,now:f64)->Option<String>{
-    let at=p.scheduled_reset.filter(|t|t.is_finite()&&*t>now)?;
-    let estimate=p.scheduled_reset_estimate.filter(|t|t.is_finite()&&*t>now&&*t<at&&*t<w.reset_at)?;
-    (p.id=="codex"&&p.scheduled_reset_precision.as_deref()==Some("by")).then(||format!("预计{}",compact_reset_clock(estimate,now)))
-}
 fn schedule_event_line(e:&Event,name:&str,now:f64)->String{
     if let Some(at)=e.reset_at.filter(|t|t.is_finite()&&*t>now) {
         match e.schedule_precision.as_deref(){
@@ -326,7 +324,11 @@ fn schedule_event_line(e:&Event,name:&str,now:f64)->String{
 }
 fn scenario_valid(p: &Provider, now: f64) -> bool {
     p.id == "codex" && p.announcement_scenario.as_ref().is_some_and(|s|
-        s.exact && !s.superseded && s.at > now && s.valid_until > now)
+        (s.exact||s.estimated) && !s.superseded && s.at > now && s.valid_until > now)
+}
+fn conditional_horizon(p:&Provider,w:&Quota,now:f64)->Option<f64>{
+    if p.status!="live"||w.minutes()!=10080||w.reset_unknown||w.observed_at>now||now-w.observed_at>=15.*MINUTE||!scenario_valid(p,now){return None;}
+    p.announcement_scenario.as_ref().map(|s|s.at).filter(|t|*t<w.reset_at)
 }
 fn active_pace<'a>(p:&Provider,w:&'a Quota,now:f64)->Option<&'a crate::plan::DailyPace> {
     let pace=w.daily_pace.as_ref()?;
@@ -336,7 +338,7 @@ fn active_pace<'a>(p:&Provider,w:&'a Quota,now:f64)->Option<&'a crate::plan::Dai
        !(pace.anchor_at>=pace.day_start&&w.observed_at>=pace.day_start&&w.observed_at>=pace.anchor_at)||
        pace.day_start!=crate::when::at_hour(crate::when::local(now).day,0)||
        pace.day_end!=crate::when::next_midnight(now){return None;}
-    let early=scenario_valid(p,now);
+    let early=conditional_horizon(p,w,now).is_some();
     if pace.early!=early||early&&p.announcement_scenario.as_ref().is_some_and(|s|(s.at-pace.horizon).abs()>120_000.) {return None;}
     Some(pace)
 }
@@ -361,9 +363,8 @@ pub fn planning_caption(p: &Provider, w: &Quota, now: f64) -> String {
     let fallback = || w.known_reset().map(|t| roughly(t, now)).unwrap_or_default();
     if p.status != "live" || w.minutes() != 10080 || w.observed_at > now ||
        now-w.observed_at >= 15.0*MINUTE || w.known_reset().is_none() { return fallback(); }
+    if let Some(at)=conditional_horizon(p,w,now) { return format!("预计{}",compact_reset_clock(at,now)); }
     let Some(budget) = w.budget().filter(|v| v.is_finite()) else { return fallback(); };
-    if scenario_valid(p, now) { return compact_reset_clock(p.announcement_scenario.as_ref().unwrap().at,now); }
-    if let Some(text)=forecast_clock(p,w,now){return text;}
     let pace=active_pace(p,w,now);
     let pressure=pace.is_some_and(|p|w.remaining<p.target_reserve-0.5);
     let available=pace.map_or(budget,|p|(w.remaining-p.target_reserve).max(0.));
@@ -598,7 +599,7 @@ mod reset_schedule_tests {
         let now=1_798_122_000_000.;
         let w=|id:&str,h:f64,m:i64|Quota::new(id.into(),"window",Some(50.),Some(now+h*HOUR),Some(m),now).unwrap();
         let mut codex=provider("codex","live",vec![w("w",48.,10080)]);
-        codex.announcement_scenario=Some(AnnouncementScenario {at:now+8.*HOUR,exact:true,url:"https://example.invalid".into(),global:true,superseded:false,valid_until:now+12.*MINUTE});
+        codex.announcement_scenario=Some(AnnouncementScenario {estimated:false,at:now+8.*HOUR,exact:true,url:"https://example.invalid".into(),global:true,superseded:false,valid_until:now+12.*MINUTE});
         let claude=provider("claude","live",vec![w("w",48.,10080),w("h",10.5,300)]);
         let anti=provider("antigravity","live",vec![w("h",18.,300)]);
         let readings=[Reading::new(&anti,None,now),Reading::new(&claude,None,now),Reading::new(&codex,None,now)];
