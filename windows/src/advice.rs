@@ -22,7 +22,7 @@ pub fn risk(w: &Quota, now: f64) -> u8 {
 pub fn planning_risk(p: &Provider, w: &Quota, now: f64) -> u8 {
     let r = risk(w,now);
     if r==1 && p.id=="codex" && w.minutes()==10080 && p.announcement_scenario.as_ref().is_some_and(|s|
-        s.global && !s.superseded && s.at>now && s.valid_until>now &&
+        s.exact && s.global && !s.superseded && s.at>now && s.valid_until>now &&
         w.plan.as_ref().and_then(|p|p.eta).is_some_and(|eta|eta>=s.at)) { 0 } else { r }
 }
 
@@ -38,6 +38,7 @@ pub fn suggestion<'a>(current: &Provider, providers: &'a [Provider], omit: &str,
 }
 
 pub fn major_notice(e: &Event)->bool {
+    if e.kind=="schedule-missed"&&e.schedule_precision.as_deref()!=Some("exact")|| e.kind=="schedule-cancelled"&&e.schedule_precision.as_deref().is_none_or(|p|p=="unknown"){return false;}
     match e.kind.as_str() {
         "natural"|"early"|"announced"|"card"|"card-likely" =>
             e.to.unwrap_or(0.0)>=95.0 || e.to.unwrap_or(0.0)-e.from.unwrap_or(0.0)>=20.0,

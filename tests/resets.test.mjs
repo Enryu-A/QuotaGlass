@@ -54,7 +54,7 @@ test('running low, running out and an expiring credit are each said once', () =>
 
 test('a planned reset that is withdrawn or never lands is reported, an unreadable feed is not', () => {
   const p = provider('codex', [w('7d', 10080, 20, 50)]);
-  const planned = at => detectEvents({ providers: [p], announcements: { codex: { scheduled: { at } } }, ...start(p), now: now - HOUR });
+  const planned = at => detectEvents({ providers: [p], announcements: { codex: { scheduled: { at, precision:'exact' } } }, ...start(p), now: now - HOUR });
   const after = (at, scheduled) => detectEvents({ providers: [p], announcements: { codex: { scheduled } }, ...planned(at), now }).events.map(e => e.kind);
   assert.deepEqual(after(now + HOUR, null), ['scheduled', 'schedule-cancelled']);
   assert.deepEqual(after(now + HOUR, undefined), ['scheduled']);
@@ -99,7 +99,7 @@ test('the reset pages are asked once for refreshes that follow each other, and a
   assert.equal(asked.length, 3);
   assert.equal(first.announcedAt, now);
   assert.equal(first.announcements.codex.latest.id, '1');
-  assert.deepEqual(first.announcements.antigravity.scheduled, promise);
+  assert.deepEqual(first.announcements.antigravity.scheduled, {...promise,precision:'unknown',scenarioEligible:false,estimateAt:null});
   assert.equal(first.announcements.claude.scheduled, undefined);
   const second = await readAnnouncements(first.announcements, first.announcedAt, now + 8000);
   assert.deepEqual(second, first);

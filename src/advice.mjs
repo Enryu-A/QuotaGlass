@@ -18,7 +18,7 @@ export function quotaRisk(w, now) {
 // A confirmed global scenario may make a later forecast-only risk moot; absolute low/empty never disappear.
 export function planningRisk(provider, w, now) {
  const risk=quotaRisk(w,now), s=provider.announcementScenario;
- return risk===1 && provider.id==='codex' && w.durationMinutes===10080 && s?.global===true && !s.superseded &&
+ return risk===1 && provider.id==='codex' && w.durationMinutes===10080 && s?.exact===true&&s.global===true && !s.superseded &&
     s.at>now && s.validUntil>now && w.plan.eta>=s.at ? 0 : risk;
 }
 export function strategyAdvice(providers, now) {

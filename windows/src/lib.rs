@@ -13,6 +13,7 @@ pub mod paint;
 pub mod plan;
 pub mod refresh;
 pub mod resets;
+mod reset_timing;
 pub mod sources;
 #[cfg(windows)]
 pub mod capsule;

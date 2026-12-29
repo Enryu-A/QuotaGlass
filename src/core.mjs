@@ -86,7 +86,7 @@ export function dailyPace(w, old, history, now, scenario, live) {
  if(!live || !finite(w.observedAt) || w.observedAt>now || now-w.observedAt>=15*60000 || w.observedAt<dayStart ||
     !finite(w.remaining)||w.remaining<0||w.remaining>100||!finite(w.resetAt)||w.resetAt<=now)
    return sameDay&&sameCycle?previous:null;
- const early=scenario&&!scenario.superseded&&scenario.at>now&&scenario.validUntil>now&&scenario.at<w.resetAt;
+ const early=scenario?.exact===true&&!scenario.superseded&&scenario.at>now&&scenario.validUntil>now&&scenario.at<w.resetAt;
  const horizon=early?scenario.at:w.resetAt;
  const sameHorizon=finite(previous?.horizon)&&previous.early===!!early&&Math.abs(previous.horizon-horizon)<=120000;
  const correction=finite(old?.remaining)&&w.remaining>old.remaining&&w.observedAt>old.observedAt;

@@ -72,7 +72,7 @@ pub fn daily_pace(w:&Quota, old:Option<&Quota>, history:&[Quota], now:f64,
        !(0.0..=100.0).contains(&w.remaining)||!w.reset_at.is_finite()||w.reset_at<=now {
         return previous.filter(|_|same_day&&same_cycle).cloned();
     }
-    let early=scenario.filter(|s|!s.superseded&&s.at>now&&s.valid_until>now&&s.at<w.reset_at);
+    let early=scenario.filter(|s|s.exact&&!s.superseded&&s.at>now&&s.valid_until>now&&s.at<w.reset_at);
     let horizon=early.map_or(w.reset_at,|s|s.at);
     let same_horizon=previous.is_some_and(|p|p.early==early.is_some()&&(p.horizon-horizon).abs()<=120_000.);
     let correction=old.is_some_and(|p|w.remaining>p.remaining&&w.observed_at>p.observed_at);
@@ -153,6 +153,10 @@ pub struct BankPlan {
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Schedule {
     pub at: f64,
+    #[serde(default)]
+    pub precision: Option<String>,
+    #[serde(default, rename = "estimateAt")]
+    pub estimate_at: Option<f64>,
     #[serde(default)]
     pub url: String,
     #[serde(default, rename = "checkedAt")]

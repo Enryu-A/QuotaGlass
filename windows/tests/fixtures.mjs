@@ -31,11 +31,11 @@ const forecasts = Array.from({ length: 120 }, () => {
 });
 
 const post = (id, now) => ({ id, type: pick(['regular', 'banked']), at: now - int(0, 90) * HOUR, expiresAt: pick([null, now + int(1, 30) * HOUR]) });
-const events = Array.from({ length: 40 }, () => {
+const events = Array.from({ length: 40 }, (_, story) => {
   let now = base, baseline, earlier = [];
   const id = pick(['codex', 'codex', 'claude', 'antigravity']);
   const latest = [post('a', now), post('b', now)], card = { ...post('c', now), type: 'banked', expiresAt: now + int(1, 40) * HOUR };
-  const planned = { at: now + int(1, 30) * HOUR };
+  const planned = { at: now + int(1, 30) * HOUR, precision: story%3===0?'exact':story%3===1?'by':'unknown' };
   return Array.from({ length: 6 }, () => {
     now += pick([5, 60, 600]) * 60000;
     const status = pick(['live', 'live', 'live', 'stale']);

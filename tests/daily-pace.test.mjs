@@ -38,7 +38,7 @@ test('history correction and confirmed reset rebaseline instead of reviving old 
 });
 test('valid early reset sets target zero; expiry/cancellation replans actual balance',()=>{
  const old=w(60);const prior=pace(old);
- const scenario={at:dayEnd+8*HOUR,validUntil:now+HOUR,superseded:false};
+ const scenario={exact:true,at:dayEnd+8*HOUR,validUntil:now+HOUR,superseded:false};
  const event=pace(w(58,now+1000),{...old,dailyPace:prior},[],now+1000,scenario);
  assert.equal(event.early,true);
  assert.equal(event.targetReserve,0);
@@ -65,7 +65,15 @@ test('stale/small windows, unknown resets, missing/corrupt baselines and local-d
  assert.notEqual(pace(old,{...old,dailyPace:malformed}).targetReserve,99);
 });
 
-test('Beijing screenshot: 99% with 6d17h23m left has a whole-day 14% budget',()=>{
+// These synchronous top-level tests run serially. Restore the prior process TZ
+// immediately so screenshot fixtures do not alter other local-day tests.
+function inTimeZone(zone,run){
+ const previous=process.env.TZ;
+ try {process.env.TZ=zone;run();}
+ finally {if(previous===undefined)delete process.env.TZ;else process.env.TZ=previous;}
+}
+
+test('Beijing screenshot: 99% with 6d17h23m left has a whole-day 14% budget',()=>inTimeZone('Asia/Shanghai',()=>{
  const at=Date.parse('2026-12-28T15:25:00+08:00');
  const resetAt=Date.parse('2027-01-04T08:48:00+08:00');
  const a=w(99,at,resetAt);
@@ -84,7 +92,22 @@ test('Beijing screenshot: 99% with 6d17h23m left has a whole-day 14% budget',()=
  assert.equal(migrated.targetReserve,p.targetReserve);
  assert.ok(Math.abs(later.remaining-migrated.targetReserve-(99/7-4))<1e-9);
  assert.equal(Math.round(later.remaining-migrated.targetReserve),10);
-});
+}));
+
+test('same Beijing screenshot instants across Los Angeles midnight start a new local-day baseline',()=>inTimeZone('America/Los_Angeles',()=>{
+ const at=Date.parse('2026-12-28T15:25:00+08:00');
+ const resetAt=Date.parse('2027-01-04T08:48:00+08:00');
+ const prior=w(99,at,resetAt), p=pace(prior,null,[],at);
+ const atNext=at+HOUR, later=w(95,atNext,resetAt);
+ const next=pace(later,{...prior,dailyPace:{...p,targetReserve:93}},[prior],atNext);
+ assert.equal(p.dayEnd,Date.parse('2026-12-28T08:00:00Z'));
+ assert.equal(next.dayStart,p.dayEnd);
+ assert.equal(next.dayEnd,Date.parse('2026-12-29T08:00:00Z'));
+ assert.equal(next.anchorAt,atNext);
+ assert.equal(next.anchorRemaining,95);
+ assert.ok(Math.abs(next.targetReserve-(95-95/7))<1e-9);
+ assert.equal(forecast(later,[],atNext).budgetToday,95/7);
+}));
 test('whole-day budget releases the remaining quota when the final 24 hours starts',()=>{
  const anchor=dayStart+6*HOUR, expiration=dayEnd+12*HOUR;
  const earlier=w(90,anchor,expiration);
@@ -100,7 +123,7 @@ test('whole-day budget releases the remaining quota when the final 24 hours star
 });
 test('effective reset uses confirmed day slots while longer announcements stay conditional',()=>{
  const at=dayStart+8*HOUR, a=w(84,at,at+7*24*HOUR);
- const s={at:at+30*HOUR,validUntil:at+15*60000,superseded:false,global:true};
+ const s={exact:true,at:at+30*HOUR,validUntil:at+15*60000,superseded:false,global:true};
  assert.equal(forecast(a,[],at).budgetToday,12);
  const p=pace(a,null,[],at,s);
  assert.equal(p.targetReserve,42);

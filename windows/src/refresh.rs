@@ -102,7 +102,10 @@ pub fn assemble(readings: Readings, previous: Option<State>, history: &[Quota], 
         }
         let schedule = feeds.get(&p.id).and_then(|f| f.scheduled.as_ref()?.as_ref());
         p.scheduled_reset = schedule.map(|s| s.at);
+        p.scheduled_reset_precision=schedule.and_then(|s|s.precision.clone());
+        p.scheduled_reset_estimate=schedule.and_then(|s|s.estimate_at);
         p.announcement_scenario = announcement_scenario(p, schedule, old, now);
+        if p.announcement_scenario.as_ref().is_some_and(|s|s.superseded){p.scheduled_reset_estimate=None;}
         for w in &mut p.windows {
             let before=old.and_then(|p|p.windows.iter().find(|x|x.id==w.id));
             w.daily_pace=daily_pace(w,before,history,now,p.announcement_scenario.as_ref(),p.status=="live");
@@ -163,7 +166,8 @@ pub fn run(fetch: Fetch, query_gemini: bool) -> std::io::Result<()> {
     let now = crate::when::now();
     let (old, asked_at) = previous.as_ref().map(|s| (s.announcements.clone(), s.announced_at)).unwrap_or_default();
     let is_off = std::env::var("QUOTAGLASS_DISABLE_RESET_FEED").is_ok_and(|v| v == "1");
-    let is_due = !is_off && !(0.0..PAGES_KEPT).contains(&(now - asked_at));
+    let legacy=old.values().any(|f|f.scheduled.as_ref().and_then(Option::as_ref).is_some_and(|s|s.at>now&&s.precision.is_none()));
+    let is_due = !is_off && (legacy || !(0.0..PAGES_KEPT).contains(&(now - asked_at)));
     let pages = is_due.then(|| ask_pages(fetch, old.clone(), now, PAGES_WAIT));
     let root = std::env::var_os("CODEX_HOME").map(PathBuf::from).unwrap_or_else(|| sources::home().join(".codex"));
     let recent = sources::recent_codex_history(&root.join("sessions"), now);

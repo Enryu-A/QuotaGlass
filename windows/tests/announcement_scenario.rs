@@ -5,7 +5,7 @@ fn fixture()->(f64,f64,f64,Value,Provider) {
     let now=when("2026-12-27T13:22:00Z");
     let at=when("2026-12-28T00:00:00Z");
     let reset=when("2027-01-02T22:33:22Z");
-    let post=json!({"status":"scheduled","reset_type":"regular","scheduled_for":"2026-12-27T16:00:00-08:00",
+    let post=json!({"status":"scheduled","reset_type":"regular","text":"We will reset tomorrow at 4pm PST","scheduled_for":"2026-12-27T16:00:00-08:00",
         "announced_at":"2026-12-27T01:21:52Z","source":{"url":"https://x.com/thsottiaux/status/2136995950824673692"}});
     let mut q=Quota::new("weekly".into(),"7d",Some(14.0),Some(reset),Some(10080),now-1000.0).unwrap();
     q.plan=Some(forecast(&q,&[],now));

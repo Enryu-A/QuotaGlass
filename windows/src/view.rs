@@ -222,12 +222,10 @@ impl Reading {
             }
         }
         if let Some(at) = p.scheduled_reset.filter(|at| *at > now) {
-            lines.push(note("预计重置", reset_clock(at, now)));
-            if scenario_valid(p, now) {
-                if let Some(w) = live.iter().find(|w| w.minutes() == 10080) {
-                    lines.push(note("周额可用", percent(w.remaining)));
-                    lines.push(note("常规重置", reset_clock(w.reset_at, now)));
-                }
+            lines.push(note("预计重置", announcement_clock(at,p.scheduled_reset_precision.as_deref(),p.scheduled_reset_estimate,now)));
+            if let Some(w) = live.iter().find(|w| w.minutes() == 10080) {
+                if scenario_valid(p,now) {lines.push(note("周额可用", percent(w.remaining)));}
+                lines.push(note("常规重置", reset_clock(w.reset_at, now)));
             }
         }
         if let Some(bank) = &p.bank_plan {
@@ -301,9 +299,34 @@ pub fn reset_clock(ms: f64, now: f64) -> String {
     let (month,day)=date.month_day();
     format!("{month}月{day}日 {clock}")
 }
+/// A source deadline is not a clock prediction. Old cached fields have no precision.
+pub fn announcement_clock(at:f64,precision:Option<&str>,estimate:Option<f64>,now:f64)->String {
+    match precision {
+        Some("exact") => reset_clock(at,now),
+        Some("by") => if let Some(t)=estimate.filter(|t|t.is_finite()&&*t>now&&*t<at) {
+            format!("{}（推算）",reset_clock(t,now))
+        } else { format!("{}前",reset_clock(at,now)) },
+        _ => "时间未定".into(),
+    }
+}
+fn forecast_clock(p:&Provider,w:&Quota,now:f64)->Option<String>{
+    let at=p.scheduled_reset.filter(|t|t.is_finite()&&*t>now)?;
+    let estimate=p.scheduled_reset_estimate.filter(|t|t.is_finite()&&*t>now&&*t<at&&*t<w.reset_at)?;
+    (p.id=="codex"&&p.scheduled_reset_precision.as_deref()==Some("by")).then(||format!("预计{}",compact_reset_clock(estimate,now)))
+}
+fn schedule_event_line(e:&Event,name:&str,now:f64)->String{
+    if let Some(at)=e.reset_at.filter(|t|t.is_finite()&&*t>now) {
+        match e.schedule_precision.as_deref(){
+            Some("exact")=>return format!("{name} 预计 {}重置",countdown(at,now)),
+            Some("by")=>return format!("{name} 预计{}",announcement_clock(at,Some("by"),e.schedule_estimate,now)),
+            _=>{}
+        }
+    }
+    format!("{name} 有重置预告")
+}
 fn scenario_valid(p: &Provider, now: f64) -> bool {
     p.id == "codex" && p.announcement_scenario.as_ref().is_some_and(|s|
-        !s.superseded && s.at > now && s.valid_until > now)
+        s.exact && !s.superseded && s.at > now && s.valid_until > now)
 }
 fn active_pace<'a>(p:&Provider,w:&'a Quota,now:f64)->Option<&'a crate::plan::DailyPace> {
     let pace=w.daily_pace.as_ref()?;
@@ -340,6 +363,7 @@ pub fn planning_caption(p: &Provider, w: &Quota, now: f64) -> String {
        now-w.observed_at >= 15.0*MINUTE || w.known_reset().is_none() { return fallback(); }
     let Some(budget) = w.budget().filter(|v| v.is_finite()) else { return fallback(); };
     if scenario_valid(p, now) { return compact_reset_clock(p.announcement_scenario.as_ref().unwrap().at,now); }
+    if let Some(text)=forecast_clock(p,w,now){return text;}
     let pace=active_pace(p,w,now);
     let pressure=pace.is_some_and(|p|w.remaining<p.target_reserve-0.5);
     let available=pace.map_or(budget,|p|(w.remaining-p.target_reserve).max(0.));
@@ -445,9 +469,11 @@ pub fn event_title(e: &Event, now: f64) -> String {
         "card-announced" => "官方发了重置券".into(),
         "announcement" if codex => "Tibo 宣布重置额度".into(),
         "announcement" => "官方宣布重置额度".into(),
-        "scheduled" => format!("{name} 预计 {}重置", countdown(e.reset_at.unwrap_or(now), now)),
-        "schedule-missed" => "预告的重置还没到账".into(),
-        "schedule-cancelled" => "重置预告取消了".into(),
+        "scheduled" => schedule_event_line(e,name,now),
+        "schedule-missed" if e.schedule_precision.as_deref()==Some("exact") => "预告的重置还没到账".into(),
+        "schedule-missed" => "旧重置预告已过期".into(),
+        "schedule-cancelled" if e.schedule_precision.as_deref().is_some_and(|p|p!="unknown") => "重置预告取消了".into(),
+        "schedule-cancelled" => "旧重置预告不再有效".into(),
         "depleting" if e.duration_minutes==Some(10080) => format!("{name} 周额预计不足"),
         "depleting" => format!("{name} 预计提前用完"),
         "low" => format!("{name} 只剩 {}", percent(e.left.unwrap_or(0.0))),
@@ -474,9 +500,11 @@ pub fn event_line(e: &Event, now: f64) -> String {
         "card-added" => format!("{name} 多了一张重置券"),
         "card-announced" => format!("{name} 官方发了重置券"),
         "announcement" => format!("{}宣布重置 {name}，等到账", if codex { "Tibo " } else { "官方" }),
-        "scheduled" => format!("{name} 预计 {}重置", time(e.reset_at)),
-        "schedule-missed" => format!("{name} 预告的重置还没到"),
-        "schedule-cancelled" => format!("{name} 的重置预告取消了"),
+        "scheduled" => schedule_event_line(e,name,now),
+        "schedule-missed" if e.schedule_precision.as_deref()==Some("exact") => format!("{name} 预告的重置还没到"),
+        "schedule-missed" => format!("{name} 旧重置预告已过期"),
+        "schedule-cancelled" if e.schedule_precision.as_deref().is_some_and(|p|p!="unknown") => format!("{name} 的重置预告取消了"),
+        "schedule-cancelled" => format!("{name} 旧重置预告不再有效"),
         "depleting" if e.duration_minutes==Some(10080) => format!("{name} 周额按日均预计不足"),
         "depleting" => format!("{name} 预计提前用完，约 {}", time(e.runs_out_at)),
         "low" if e.duration_minutes==Some(10080) => format!("{name} 只剩 {}",percent(e.left.unwrap_or(0.0))),
@@ -570,7 +598,7 @@ mod reset_schedule_tests {
         let now=1_798_122_000_000.;
         let w=|id:&str,h:f64,m:i64|Quota::new(id.into(),"window",Some(50.),Some(now+h*HOUR),Some(m),now).unwrap();
         let mut codex=provider("codex","live",vec![w("w",48.,10080)]);
-        codex.announcement_scenario=Some(AnnouncementScenario {at:now+8.*HOUR,url:"https://example.invalid".into(),global:true,superseded:false,valid_until:now+12.*MINUTE});
+        codex.announcement_scenario=Some(AnnouncementScenario {at:now+8.*HOUR,exact:true,url:"https://example.invalid".into(),global:true,superseded:false,valid_until:now+12.*MINUTE});
         let claude=provider("claude","live",vec![w("w",48.,10080),w("h",10.5,300)]);
         let anti=provider("antigravity","live",vec![w("h",18.,300)]);
         let readings=[Reading::new(&anti,None,now),Reading::new(&claude,None,now),Reading::new(&codex,None,now)];

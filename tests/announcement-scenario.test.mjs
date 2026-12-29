@@ -6,7 +6,7 @@ const now=Date.parse('2026-12-27T13:22:00Z');
 const at=Date.parse('2026-12-28T00:00:00Z'); // Beijing 08:00, PST Dec27 16:00
 const reset=Date.parse('2027-01-02T22:33:22Z');
 const p={id:'codex',status:'live',windows:[{id:'weekly',durationMinutes:10080,remaining:86,used:14,resetAt:reset,observedAt:now-1000}]};
-const raw={reset_type:'regular',status:'scheduled',scheduled_for:'2026-12-27T16:00:00-08:00',announced_at:'2026-12-27T01:21:52Z',source:{url:'https://x.com/thsottiaux/status/2136995950824673692'}};
+const raw={reset_type:'regular',status:'scheduled',text:'We will reset tomorrow at 4pm PST',scheduled_for:'2026-12-27T16:00:00-08:00',announced_at:'2026-12-27T01:21:52Z',source:{url:'https://x.com/thsottiaux/status/2136995950824673692'}};
 const parse=(patch={},time=now)=>parseAnnouncement('codex',{scheduled_reset:{...raw,...patch}},null,time).scheduled;
 test('announced horizon is display only, not actual account reset or remaining',()=>{
  const schedule=parse(); assert.equal(schedule.at,at); assert.equal(schedule.scenarioEligible,true);

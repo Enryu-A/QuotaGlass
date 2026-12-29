@@ -1,6 +1,7 @@
 import {geminiWindowId} from './antigravity-pool.mjs';
 import { HOUR, epochMs } from './core.mjs';
 import { freshQuota, planningRisk, depleting } from './advice.mjs';
+import {announcementEpoch, scheduleTiming} from './reset-timing.mjs';
 
 const DAY = 24 * HOUR;
 
@@ -31,14 +32,17 @@ export function parseAnnouncement(id, body, previous = null, now = Date.now()) {
     : [latest?.type === 'banked' ? latest : null, previous?.card].find(c => c?.expiresAt > now) ?? null;
 
   const next = d.scheduled_reset ?? d.upcomingReset;
-  const when = epochMs(next?.scheduled_for ?? next?.expectedBy ?? next?.scheduled_at ?? next?.expected_at);
-  const said = epochMs(next?.announced_at ?? next?.observed_at ?? next?.announcedAt) ?? now;
+  const when = announcementEpoch(next?.scheduled_for ?? next?.expectedBy ?? next?.scheduled_at ?? next?.expected_at, epochMs);
+  const rawSaid = announcementEpoch(next?.announced_at ?? next?.observed_at ?? next?.announcedAt, epochMs);
+  const said = rawSaid ?? now;
+  const timing = when == null ? {precision:'unknown',estimateAt:null} : scheduleTiming(id,next,last,announcementEpoch(last?.announced_at??last?.timestamp,epochMs)!=null?latest:null,when,said,now);
+  if(rawSaid == null) timing.estimateAt=null;
   const link = next?.source?.url ?? next?.tweet_url ?? next?.url;
   // Only a dated, official and recent promise of a real reset is worth planning around.
   const inactive = ['possible','cancelled','canceled','withdrawn','revoked','aborted'].includes(String(next?.status??'').trim().toLowerCase());
   const scheduled = next && official(link) && (next.reset_type ?? next.type) !== 'banked' && !inactive
     && when > now && when < now + 7 * DAY && said <= now && said > now - 7 * DAY
-    ? { at: when, url: link, checkedAt: now, scenarioEligible: id === "codex" && scenarioEligible(next), global: (next.reset_type ?? next.type) === "global" || ["global","all","everyone","all accounts","all users"].includes(String(next.scope??"").toLowerCase()) }
+    ? { at: when, url: link, checkedAt: now, ...timing, scenarioEligible: rawSaid != null && timing.precision === 'exact' && id === "codex" && scenarioEligible(next), global: (next.reset_type ?? next.type) === "global" || ["global","all","everyone","all accounts","all users"].includes(String(next.scope??"").toLowerCase()) }
     : null;
   return { latest, card, scheduled };
 }
@@ -78,7 +82,9 @@ function explicitRestriction(next) {
 
 // Only a display scenario using the current weekly balance; never fed into forecast or bankedPlan.
 export function announcementScenario(provider, schedule, previous, now) {
-  if (provider.id !== 'codex' || !schedule?.scenarioEligible || !(schedule.at > now) ||
+  const exact=schedule?.precision==='exact'&&schedule?.scenarioEligible===true;
+  const displayOnly=schedule?.precision==='by'&&Number.isFinite(schedule.estimateAt)&&schedule.estimateAt<schedule.at;
+  if (provider.id !== 'codex' || (!exact&&!displayOnly) || !(schedule.at > now) ||
       !Number.isFinite(schedule.checkedAt) || schedule.checkedAt > now) return null;
   const old = previous?.announcementScenario;
   const same = old?.at === schedule.at && old?.url === schedule.url;
@@ -90,8 +96,8 @@ export function announcementScenario(provider, schedule, previous, now) {
     (Math.abs(w.resetAt - before.resetAt) > 120000 || (w.remaining >= 95 && w.remaining - before.remaining >= 20)));
   const fresh = provider.status === 'live' && w && Number.isFinite(w.observedAt) && w.observedAt <= now &&
     w.resetAt > schedule.at && Number.isFinite(w.remaining) && w.remaining >= 0 && w.remaining <= 100;
-  return { at: schedule.at, url: schedule.url, global: schedule.global===true, superseded: !!superseded,
-    validUntil: fresh && !superseded ? Math.min(schedule.at, schedule.checkedAt + 15*60000, w.observedAt + 15*60000) : 0 };
+  return { at: schedule.at, url: schedule.url, exact, global: schedule.global===true, superseded: !!superseded,
+    validUntil: exact && fresh && !superseded ? Math.min(schedule.at, schedule.checkedAt + 15*60000, w.observedAt + 15*60000) : 0 };
 }
 
 const NEWS_PAUSE = 4 * 60_000;
@@ -105,9 +111,12 @@ export async function readAnnouncements(previous, askedAt = 0, now = Date.now())
   const kept = old => ({
     latest: old?.latest ?? null,
     card: old?.card?.expiresAt > now ? old.card : null,
-    scheduled: old?.scheduled?.at > now ? old.scheduled : undefined,
+    scheduled: old?.scheduled?.at > now ? {...old.scheduled, precision:old.scheduled.precision??'unknown',
+      scenarioEligible:old.scheduled.precision==='exact'&&old.scheduled.scenarioEligible===true,
+      estimateAt:old.scheduled.precision==='by'&&old.scheduled.estimateAt>now&&old.scheduled.estimateAt<old.scheduled.at?old.scheduled.estimateAt:null} : undefined,
   });
-  const isRecent = askedAt <= now && now - askedAt < NEWS_PAUSE;
+  const legacy=Object.values(previous??{}).some(x=>x?.scheduled?.at>now&&!x.scheduled.precision);
+  const isRecent = !legacy && askedAt <= now && now - askedAt < NEWS_PAUSE;
   const read = async ([id, { url }]) => {
     const old = previous?.[id];
     if (isRecent) {
@@ -189,7 +198,7 @@ export function detectEvents({ providers, announcements, baseline, events = [], 
         durationMinutes: w.durationMinutes, ...(p.id==='antigravity'&&geminiWindowId(w.id)?{windowId:w.id,windowResetAt:w.resetAt}:{}), from: before.remaining, to: w.remaining,
         budgetFrom: before.budget, budgetTo: budgetOf(w),
       });
-      delete current.scheduled;
+      delete current.scheduled; delete current.schedulePrecision;
     } else if (old) {
       const budget = { budgetFrom: old.windows[main?.id]?.budget ?? null, budgetTo: budgetOf(main) };
       const justReset = events.some(e => e.provider === p.id && e.to != null && e.kind !== 'natural' && e.at > now - DAY / 2);
@@ -198,13 +207,13 @@ export function detectEvents({ providers, announcements, baseline, events = [], 
       } else if (latest && old.seen !== undefined && latest.id !== old.seen && latest.at > now - 2 * DAY && !justReset) {
         add(latest.type === 'banked' ? 'card-announced' : 'announcement', { expiresAt: latest.expiresAt ?? null });
       } else if (scheduled && scheduled.at !== old.scheduled) {
-        add('scheduled', { resetAt: scheduled.at, ...budget });
+        add('scheduled', { resetAt: scheduled.at, schedulePrecision: scheduled.precision??'unknown', scheduleEstimate: scheduled.estimateAt??null, ...budget });
       } else if (old.scheduled && old.scheduled < now - HOUR / 2) {
-        add('schedule-missed', { resetAt: old.scheduled, ...budget });
-        delete current.scheduled;
+        if(old.schedulePrecision==='exact') add('schedule-missed', { resetAt: old.scheduled, schedulePrecision:'exact', ...budget });
+        delete current.scheduled; delete current.schedulePrecision;
       } else if (old.scheduled > now && scheduled === null) {
-        add('schedule-cancelled', { resetAt: old.scheduled, ...budget });
-        delete current.scheduled;
+        if(old.schedulePrecision&&old.schedulePrecision!=='unknown') add('schedule-cancelled', { resetAt: old.scheduled, schedulePrecision:old.schedulePrecision, ...budget });
+        delete current.scheduled; delete current.schedulePrecision;
       }
 
       if (live) {
@@ -236,7 +245,7 @@ export function detectEvents({ providers, announcements, baseline, events = [], 
     }
     if (latest) current.seen = latest.id;
     else if (announcements && current.seen === undefined) current.seen = null;
-    if (scheduled) current.scheduled = scheduled.at;
+    if (scheduled) { current.scheduled = scheduled.at; current.schedulePrecision=scheduled.precision??'unknown'; }
   }
 
   return { baseline: next, events: [...events.filter(e => e.at > now - DAY), ...found].slice(-12) };

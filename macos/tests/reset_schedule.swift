@@ -10,9 +10,13 @@ import Foundation
             var w:[String:Any] = ["id":id,"label":"window","remaining":50,"resetAt":now+hours*hour,"observedAt":observation ?? now,"durationMinutes":period,"resetUnknown":unknown]
             if let group {w["group"] = group}; return w
         }
-        func provider(_ id:String,_ rows:[[String:Any]],status:String="live",global:Bool?=nil,at:Double=2,expires:Double=0.2, superseded:Bool=false)throws->Provider {
+        func provider(_ id:String,_ rows:[[String:Any]],status:String="live",global:Bool?=nil,at:Double=2,expires:Double=0.2, superseded:Bool=false,exact:Bool?=true)throws->Provider {
             var p:[String:Any] = ["id":id,"name":id,"status":status,"windows":rows,"bankPlan":["count":1,"plannedAt":now+1000]]
-            if let global {p["announcementScenario"] = ["at":now+at*hour,"validUntil":now+expires*hour,"global":global,"superseded":superseded] as [String:Any]}
+            if let global {
+                var scenario: [String:Any] = ["at":now+at*hour,"validUntil":now+expires*hour,"global":global,"superseded":superseded]
+                if let exact { scenario["exact"] = exact }
+                p["announcementScenario"] = scenario
+            }
             return try JSONDecoder().decode(Provider.self,from:JSONSerialization.data(withJSONObject:p))
         }
         let week=window("w",48,10080), short=window("h",10.5,300)
@@ -26,7 +30,7 @@ import Foundation
         let labels=resetSchedule(visible)
         precondition(labels.count==2 && labels[0].hasPrefix("Codex 预计") && labels[1].hasPrefix("Claude "))
         precondition(resetSchedule([visible[0]]).isEmpty)
-        for p in [try provider("codex",[week],global:false),try provider("codex",[week],global:true,expires:0),try provider("codex",[week],global:true,superseded:true)] {
+        for p in [try provider("codex",[week],global:false),try provider("codex",[week],global:true,expires:0),try provider("codex",[week],global:true,superseded:true),try provider("codex",[week],global:true,exact:nil),try provider("codex",[week],global:true,exact:false)] {
             precondition(upcomingReset(p,now:now,calendar:utc)?.at==now+48*hour)
         }
         let earlyShort=try provider("codex",[week,window("h",1,300)],global:true)
@@ -40,6 +44,17 @@ import Foundation
         precondition(upcomingReset(weekOnly,now:now)?.at == now+48*hour)
         let allFull = try provider("codex",[full])
         precondition(upcomingReset(allFull,now:now)==nil)
-        print("reset schedule: 17 assertions passed")
+        var by=try provider("codex",[week]); by.scheduledReset=now+16*hour
+        by.scheduledResetPrecision="by"; by.scheduledResetEstimate=now+8*hour
+        precondition(upcomingReset(by,now:now,calendar:utc)?.at==now+48*hour)
+        let byReading=Reading(by,event:nil,now:now)
+        precondition(byReading.notes.contains { if case .note("常规重置", _) = $0 {return true}; return false })
+        precondition(byReading.notes.contains { if case .note("预计重置", let text) = $0 {return text.hasSuffix("（推算）")}; return false })
+        precondition(byReading.dial.hands[0].caption.hasPrefix("预计"))
+        by.scheduledResetPrecision=nil
+        let legacyReading=Reading(by,event:nil,now:now)
+        precondition(legacyReading.notes.contains { if case .note("预计重置", "时间未定") = $0 {return true}; return false })
+        precondition(!legacyReading.dial.hands[0].caption.hasPrefix("预计"))
+        print("Reset schedule, precision, confirmed account deadline and compact caption checks passed")
     }
 }

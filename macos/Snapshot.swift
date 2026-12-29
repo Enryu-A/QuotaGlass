@@ -56,6 +56,8 @@ struct Provider: Decodable, Identifiable {
     var publicCard: PublicCard?
     /// When an official post says the next reset comes. Shown, never budgeted.
     var scheduledReset: Double?
+    var scheduledResetPrecision: String?
+    var scheduledResetEstimate: Double?
     var announcementScenario: AnnouncementScenario?
     var suggestion: Suggestion?
 }
@@ -82,6 +84,7 @@ private func primaryWindows(_ windows: [Quota]) -> [Quota] {
 }
 
 private func primaryQuotaEvent(_ event: QuotaEvent) -> Bool {
+    guard event.hasTrustworthyScheduleEvent else { return false }
     if event.provider != "antigravity" { return true }
     if ["announcement","scheduled","schedule-missed","schedule-cancelled","card-announced","public-card-expiring"].contains(event.kind) { return true }
     guard let id = event.windowId else { return false }
@@ -95,7 +98,8 @@ extension Provider {
         let unchanged = selected.count == windows.count && Set(selected.map(\.id)) == Set(windows.map(\.id))
         let state = selected.isEmpty ? "unavailable" : status == "stale" || selected.contains { $0.resetAt <= now || ($0.observedAt ?? 0) > now || now - ($0.observedAt ?? 0) >= 15*60000 } ? "stale" : status
         return Provider(id: id, name: name, status: state, windows: selected, bankPlan: bankPlan, publicCard: publicCard,
-                        scheduledReset: scheduledReset, announcementScenario: announcementScenario, suggestion: unchanged ? suggestion : nil)
+                        scheduledReset: scheduledReset, scheduledResetPrecision: scheduledResetPrecision,
+                        scheduledResetEstimate: scheduledResetEstimate, announcementScenario: announcementScenario, suggestion: unchanged ? suggestion : nil)
     }
 }
 
@@ -105,7 +109,9 @@ struct AnnouncementScenario: Decodable {
     let validUntil: Double
     let superseded: Bool
     var global: Bool?
-    func valid(now: Double) -> Bool { !superseded && validUntil > now && at > now }
+    // Missing precision in an older state file is not evidence of an exact clock.
+    var exact: Bool?
+    func valid(now: Double) -> Bool { exact == true && !superseded && validUntil.isFinite && at.isFinite && validUntil > now && at > now }
 }
 
 
@@ -123,11 +129,19 @@ struct QuotaEvent: Decodable, Identifiable {
     let count: Int?
     let expiresAt: Double?
     var resetAt: Double?
+    var schedulePrecision: String?
+    var scheduleEstimate: Double?
     var left: Double?
     var runsOutAt: Double?
     // Optional for old snapshots: an unidentifiable queued risk must not be replayed.
     var windowId: String?
     var windowResetAt: Double?
+
+    var hasTrustworthyScheduleEvent: Bool {
+        if kind == "schedule-missed" { return schedulePrecision == "exact" }
+        if kind == "schedule-cancelled" { return ["exact", "by"].contains(schedulePrecision ?? "") }
+        return true
+    }
 
     private var name: String { ["codex": "Codex", "claude": "Claude"][provider] ?? "Antigravity" }
 
@@ -141,7 +155,11 @@ struct QuotaEvent: Decodable, Identifiable {
         case "card-added": return "多了一张重置券"
         case "card-announced": return "官方发了重置券"
         case "announcement": return provider == "codex" ? "Tibo 宣布重置额度" : "官方宣布重置额度"
-        case "scheduled": return "\(name) 预计 \(countdown(resetAt ?? now, now: now))重置"
+        case "scheduled":
+            if schedulePrecision == "exact", let at = resetAt, at.isFinite, at > now {
+                return "\(name) 预计 \(countdown(at, now: now))重置"
+            }
+            return "\(name) 重置预告：" + (scheduleText(resetAt, precision: schedulePrecision, estimate: scheduleEstimate, now: now) ?? "时间未定")
         case "schedule-missed": return "预告的重置还没到账"
         case "schedule-cancelled": return "重置预告取消了"
         case "depleting": return durationMinutes == 10080 ? "\(name) 周额预计不足" : "\(name) 预计提前用完"
@@ -155,6 +173,7 @@ struct QuotaEvent: Decodable, Identifiable {
 
     /// Keep the capsule for meaningful changes; smaller corrections remain in detail.
     var isMajorNotice: Bool {
+        guard hasTrustworthyScheduleEvent else { return false }
         if ["natural", "early", "announced", "card", "card-likely"].contains(kind) {
             return (to ?? 0) >= 95 || (to ?? 0) - (from ?? 0) >= 20
         }
@@ -178,7 +197,11 @@ struct QuotaEvent: Decodable, Identifiable {
         case "card-added": return "\(name) 多了一张重置券"
         case "card-announced": return "\(name) 官方发了重置券"
         case "announcement": return (provider == "codex" ? "Tibo " : "官方") + "宣布重置 \(name)，等到账"
-        case "scheduled": return "\(name) 预计 \(countdown(resetAt ?? now, now: now))重置"
+        case "scheduled":
+            if schedulePrecision == "exact", let at = resetAt, at.isFinite, at > now {
+                return "\(name) 预计 \(countdown(at, now: now))重置"
+            }
+            return "\(name) 重置预告：" + (scheduleText(resetAt, precision: schedulePrecision, estimate: scheduleEstimate, now: now) ?? "时间未定")
         case "schedule-missed": return "\(name) 预告的重置还没到"
         case "schedule-cancelled": return "\(name) 的重置预告取消了"
         case "depleting":
@@ -238,6 +261,10 @@ struct Snapshot: Decodable {
             updated.resetAt = w.resetAt
             updated.runsOutAt = trusted ? eta : nil
             return updated
+        case "scheduled":
+            // An expired cached schedule must not replay as an impending reset.
+            guard let reset = event.resetAt, reset.isFinite, reset > now else { return nil }
+            return event
         case "card-expiring":
             guard let bank = provider?.bankPlan, let expires = bank.expiresAt,
                   !fresh.isEmpty && bank.count > 0 && expires == event.expiresAt && expires > now else { return nil }
@@ -504,7 +531,7 @@ struct Reading: Identifiable {
                 lines.append(.note("日末保留（基线后）", percent(pace.targetReserve)))
                 lines.append(.note(w.remaining < pace.targetReserve - 0.5 ? "已超计划线" : "计划内还可用", percent(max(0,w.remaining-pace.targetReserve))))
             } else if provider.announcementScenario?.valid(now: now) != true,
-               let budget = budgetWindow?.plan?.budgetToday {
+               let w = budgetWindow, let budget = displayBudget(provider, window: w, now: now) {
                 // For a day after a reset or a new credit, the plan also says where it came from.
                 let before = event?.budgetFrom.map(percent)
                 lines.append(.note(
@@ -512,10 +539,10 @@ struct Reading: Identifiable {
                 ))
             }
         }
-        if let scheduledReset = provider.scheduledReset, scheduledReset > now {
-            lines.append(.note("预计重置", resetClock(scheduledReset, now: now)))
-            if provider.announcementScenario?.valid(now: now) == true,
-               let w = live.first(where: { $0.durationMinutes == 10080 }) {
+        if let text = scheduleText(provider.scheduledReset, precision: provider.scheduledResetPrecision,
+                                   estimate: provider.scheduledResetEstimate, now: now) {
+            lines.append(.note("预计重置", text))
+            if let w = live.first(where: { $0.durationMinutes == 10080 }) {
                 lines.append(.note("周额可用", percent(w.remaining)))
                 lines.append(.note("常规重置", resetClock(w.resetAt, now: now)))
             }
@@ -567,6 +594,32 @@ func resetClock(_ ms: Double, now: Double, calendar: Calendar = .current) -> Str
     return "\(parts.month ?? 0)月\(parts.day ?? 0)日 " + clock
 }
 
+/// A deadline or inferred clock is not an exact appointment.
+func scheduleText(_ at: Double?, precision: String?, estimate: Double?, now: Double,
+                  calendar: Calendar = .current) -> String? {
+    guard let at, at.isFinite, at > now else { return nil }
+    switch precision {
+    case "exact": return resetClock(at, now: now, calendar: calendar)
+    case "by":
+        if let estimate, estimate.isFinite, estimate > now, estimate <= at {
+            return resetClock(estimate, now: now, calendar: calendar) + "（推算）"
+        }
+        return resetClock(at, now: now, calendar: calendar) + "前"
+    default: return "时间未定"
+    }
+}
+
+/// Never revive a relaxed early budget from an older snapshot or expired scenario.
+/// The next refresh will compute the baseline budget from the real account cycle.
+func displayBudget(_ provider: Provider, window: Quota, now: Double) -> Double? {
+    if window.durationMinutes == 10080 {
+        if window.dailyPace?.early == true && activePace(provider, window: window, now: now) == nil { return nil }
+        if let scenario = provider.announcementScenario, scenario.exact != true { return nil }
+    }
+    guard let budget = window.plan?.budgetToday, budget.isFinite else { return nil }
+    return budget
+}
+
 /// The compact line replaces only the weekly clock; account countdown stays in detail.
 func activePace(_ provider: Provider, window: Quota, now: Double) -> DailyPace? {
     guard provider.status == "live", window.durationMinutes == 10080,
@@ -584,8 +637,7 @@ func activePace(_ provider: Provider, window: Quota, now: Double) -> DailyPace? 
     guard p.early == early, !early || abs(p.horizon-scenario!.at)<=120000 else { return nil }
     return p
 }
-func compactResetClock(_ at: Double, now: Double) -> String {
-    let calendar = Calendar.current
+func compactResetClock(_ at: Double, now: Double, calendar: Calendar = .current) -> String {
     let date = Date(timeIntervalSince1970:at/1000), current = Date(timeIntervalSince1970:now/1000)
     let parts=calendar.dateComponents([.hour,.minute],from:date)
     let hour=parts.hour ?? 0, minute=parts.minute ?? 0
@@ -611,11 +663,17 @@ func weeklyProjection(_ provider: Provider, window: Quota, now: Double) -> Doubl
 func planningCaption(_ provider: Provider, window: Quota, now: Double) -> String {
     let countdown = shortCountdown(window.resetAt, now: now)
     guard provider.status == "live", window.durationMinutes == 10080,
-          let seen = window.observedAt, seen <= now, now-seen < 15*60000,
-          let budget = window.plan?.budgetToday, budget.isFinite else { return countdown }
+          let seen = window.observedAt, seen <= now, now-seen < 15*60000 else { return countdown }
     if provider.id == "codex", let scenario=provider.announcementScenario, scenario.valid(now: now) {
         return compactResetClock(scenario.at,now:now)
     }
+    if provider.id == "codex", provider.scheduledResetPrecision == "by",
+       let at = provider.scheduledReset, at.isFinite, at > now,
+       let estimate = provider.scheduledResetEstimate, estimate.isFinite,
+       estimate > now, estimate <= at, estimate < window.resetAt {
+        return "预计" + compactResetClock(estimate, now: now)
+    }
+    guard let budget = displayBudget(provider, window: window, now: now) else { return countdown }
     let pace=activePace(provider,window:window,now:now)
     let pressure=pace.map {window.remaining < $0.targetReserve-0.5} ?? false
     let available=pace.map {max(0,window.remaining-$0.targetReserve)} ?? budget

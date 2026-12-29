@@ -13,7 +13,7 @@ import Foundation
             if let id { fields["windowId"] = id; fields["windowResetAt"] = reset ?? cycle }
             return try decoder.decode(QuotaEvent.self, from: JSONSerialization.data(withJSONObject: fields))
         }
-        func snapshot(_ id: String = "w", reset: Double? = nil, remaining: Double = 14, global: Bool? = nil, hasPlan: Bool = false) throws -> Snapshot {
+        func snapshot(_ id: String = "w", reset: Double? = nil, remaining: Double = 14, global: Bool? = nil, hasPlan: Bool = false, exact: Bool? = true) throws -> Snapshot {
             var window: [String: Any] = ["id": id, "label": "7d", "remaining": remaining,
                 "resetAt": reset ?? cycle, "observedAt": now, "durationMinutes": 10080]
             if hasPlan {
@@ -23,8 +23,10 @@ import Foundation
             var provider: [String: Any] = ["id": "codex", "name": "Codex", "status": "live", "windows": [window]]
             if let global {
                 provider["scheduledReset"] = now+600000
-                provider["announcementScenario"] = ["at": now+600000, "validUntil": now+900000,
-                    "global": global, "superseded": false] as [String: Any]
+                var scenario: [String:Any] = ["at": now+600000, "validUntil": now+900000,
+                    "global": global, "superseded": false]
+                if let exact { scenario["exact"]=exact; provider["scheduledResetPrecision"]=exact ? "exact" : "unknown" }
+                provider["announcementScenario"] = scenario
             }
             return try decoder.decode(Snapshot.self, from: JSONSerialization.data(withJSONObject:
                 ["updatedAt": now, "providers": [provider]]))
@@ -50,6 +52,22 @@ import Foundation
         let unknown = try snapshot(remaining:86,global:false,hasPlan:true)
         precondition(global.currentNotice(forecast, now: now) == nil)
         precondition(unknown.currentNotice(forecast, now: now) != nil)
+        let legacySchedule=try snapshot(remaining:86,global:true,hasPlan:true,exact:nil)
+        precondition(legacySchedule.currentNotice(forecast, now:now) != nil)
+        precondition(displayBudget(legacySchedule.providers[0], window:legacySchedule.providers[0].windows[0], now:now)==nil)
+        for precision in [nil, "unknown", "by", "exact"] as [String?] {
+            var scheduled=try event(kind:"scheduled")
+            scheduled.schedulePrecision=precision
+            scheduled.scheduleEstimate=now+300000
+            let title=scheduled.title(now:now)
+            if precision=="by" {precondition(title.hasSuffix("（推算）"))}
+            else if precision=="exact" {precondition(title.contains("后重置"))}
+            else {precondition(title.contains("时间未定"))}
+            var missed=try event(kind:"schedule-missed"); missed.schedulePrecision=precision
+            precondition((current.currentNotice(missed,now:now) != nil) == (precision=="exact"))
+            var cancelled=try event(kind:"schedule-cancelled"); cancelled.schedulePrecision=precision
+            precondition((current.currentNotice(cancelled,now:now) != nil) == (precision=="exact" || precision=="by"))
+        }
         let lowGlobal = try snapshot(remaining:14,global:true,hasPlan:true)
         precondition(lowGlobal.currentNotice(queued, now: now) != nil)
         let empty = try event(kind:"empty")
@@ -82,6 +100,16 @@ import Foundation
         var utc=Calendar(identifier:.gregorian)
         utc.timeZone=TimeZone(secondsFromGMT:0)!
         precondition(resetClock(at,now:from,calendar:utc)=="明天0:00")
+        let announcementNow=iso.date(from:"2026-12-29T04:48:00Z")!.timeIntervalSince1970*1000
+        let deadline=iso.date(from:"2026-12-30T08:00:00Z")!.timeIntervalSince1970*1000
+        let estimate=iso.date(from:"2026-12-30T00:00:00Z")!.timeIntervalSince1970*1000
+        precondition(scheduleText(deadline,precision:"by",estimate:estimate,now:announcementNow,calendar:beijing)=="明早8:00（推算）")
+        precondition(compactResetClock(estimate,now:announcementNow,calendar:beijing)=="明早8点")
+        precondition(scheduleText(deadline,precision:"by",estimate:nil,now:announcementNow,calendar:beijing)=="明天16:00前")
+        precondition(scheduleText(deadline,precision:nil,estimate:estimate,now:announcementNow,calendar:beijing)=="时间未定")
+        precondition(scheduleText(deadline,precision:"by",estimate:deadline+1,now:announcementNow,calendar:beijing)=="明天16:00前")
+        precondition(scheduleText(deadline,precision:"by",estimate:estimate,now:estimate,calendar:beijing)=="16:00前")
+        precondition(scheduleText(deadline,precision:"by",estimate:estimate,now:deadline,calendar:beijing)==nil)
         // Daily reserve comes from a real, same-day anchor; stale, rotated cycle or next day must not draw a marker.
         let start=Calendar.current.startOfDay(for:Date(timeIntervalSince1970:now/1000))
         let dayStart=start.timeIntervalSince1970*1000
@@ -120,6 +148,12 @@ import Foundation
                                       early:true,anchorAt:now,anchorRemaining:86,targetReserve:0)
         precondition(activePace(provider,window:earlyWindow,now:now)?.targetReserve == 0)
         precondition(activePace(provider,window:earlyWindow,now:now+600001)==nil)
+        let legacyProvider=legacySchedule.providers[0]
+        precondition(activePace(legacyProvider,window:earlyWindow,now:now)==nil)
+        precondition(displayBudget(legacyProvider,window:earlyWindow,now:now)==nil)
+        precondition(!planningCaption(legacyProvider,window:earlyWindow,now:now).contains("今日"))
+        var oldEarlyWithoutScenario=provider; oldEarlyWithoutScenario.announcementScenario=nil
+        precondition(displayBudget(oldEarlyWithoutScenario,window:earlyWindow,now:now)==nil)
         precondition(activePace(provider,window:short,now:now)==nil)
         // A healthy weekly projection uses its actual daily average, not recent burn ETA.
         let weeklyReset=now+160*3600000
