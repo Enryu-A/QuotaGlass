@@ -1,5 +1,33 @@
 import Foundation
 
+/// Compare the original three-part versions numerically, while requiring a real
+/// calendar date for every public date-based release. Older releases stay valid.
+struct ReleaseVersion: Comparable {
+    let parts: [UInt32]
+
+    init?(_ text: String) {
+        let raw = text.split(separator: ".", omittingEmptySubsequences: false)
+        guard raw.count == 3, raw.allSatisfy({ !$0.isEmpty && $0.utf8.allSatisfy { (48...57).contains($0) } }) else { return nil }
+        let values = raw.compactMap { UInt32($0) }
+        guard values.count == 3 else { return nil }
+        if values[0] >= 2026 {
+            guard raw[0].count == 4, raw[1].count == 4, values[2] > 0,
+                  String(values[2]) == raw[2] else { return nil }
+            let year = Int(values[0]), month = Int(values[1] / 100), day = Int(values[1] % 100)
+            let leap = year.isMultiple(of: 400) || (year.isMultiple(of: 4) && !year.isMultiple(of: 100))
+            let days = [31, leap ? 29 : 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31]
+            guard (1...12).contains(month), (1...days[month - 1]).contains(day) else { return nil }
+        } else if raw.enumerated().contains(where: { String(values[$0.offset]) != $0.element }) {
+            return nil
+        }
+        parts = values
+    }
+
+    static func < (lhs: ReleaseVersion, rhs: ReleaseVersion) -> Bool {
+        lhs.parts.lexicographicallyPrecedes(rhs.parts)
+    }
+}
+
 /// A conservative reader for GitHub's public releases and expanded-assets pages.
 /// Public pages omit drafts; explicitly labelled pre-releases/drafts are never candidates.
 enum ReleasePages {
@@ -17,10 +45,14 @@ enum ReleasePages {
     static func tags(_ html: String, repository: String) -> [String] {
         let sections = matches(#"(?s)<section\b[^>]*\bid="release-(v[0-9]+\.[0-9]+\.[0-9]+)"[^>]*>(.*?)</section>"#, html)
         return Array(Set(sections.compactMap { part -> String? in
-            guard part[2].contains("href=\"/\(repository)/releases/tag/\(part[1])\""),
+            guard ReleaseVersion(String(part[1].dropFirst())) != nil,
+                  part[2].contains("href=\"/\(repository)/releases/tag/\(part[1])\""),
                   matches(#"(?i)>\s*(?:Pre-release|Draft)\s*<"#, part[2]).isEmpty else { return nil }
             return part[1]
-        })).sorted { $0.compare($1, options: .numeric) == .orderedDescending }
+        })).sorted {
+            guard let left = ReleaseVersion(String($0.dropFirst())), let right = ReleaseVersion(String($1.dropFirst())) else { return false }
+            return left > right
+        }
     }
 
     /// Locate the exact download URL and SHA in the same list item. Missing assets

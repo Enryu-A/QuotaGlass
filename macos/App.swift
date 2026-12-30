@@ -691,7 +691,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             return entry
         }
         add(model.refreshing ? "正在刷新…" : "刷新额度", #selector(refresh), enabled: !model.refreshing)
-        add(updates.waiting.map { "立即更新到 \($0)" } ?? "立即更新", #selector(checkUpdates), enabled: !model.demo)
+        let updateTitle = updates.waiting.map { "立即更新到 \($0)" } ??
+            (updates.hasRefusedNewerVersion ? "检查更新（上次已回退）" : "立即更新")
+        add(updateTitle, #selector(checkUpdates), enabled: !model.demo)
         menu.addItem(.separator())
         let readings = model.readings(now: Date().timeIntervalSince1970 * 1000), count = model.visible(readings).count
         for arrangement in Arrangement.allCases where arrangement != .spotlight || count > 1 {

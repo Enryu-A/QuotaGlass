@@ -24,6 +24,17 @@ import Foundation
         precondition(ReleasePages.digest(bad,repository:repo,tag:"v0.6.9",asset:mac) == .invalid)
         precondition(ReleasePages.digest(row("v0.6.9",mac,good+"f"),repository:repo,tag:"v0.6.9",asset:mac) == .invalid)
         precondition(ReleasePages.digest(row("v0.6.9",mac,good)+row("v0.6.9",mac,other),repository:repo,tag:"v0.6.9",asset:mac) == .invalid)
+        let dated = section("v2026.1231.9") + section("v2027.0101.1") + section("v2027.0101.10") +
+            section("v2027.0101.9") + section("v2027.101.1") + section("v2027.0229.1") +
+            section("v2027.0230.1") + section("v2027.1301.1") + section("v2027.0101.0") + section("v0.6.23")
+        precondition(ReleasePages.tags(dated, repository: repo) == ["v2027.0101.10", "v2027.0101.9", "v2027.0101.1", "v2026.1231.9", "v0.6.23"])
+        precondition(ReleaseVersion("2026.1230.1")! > ReleaseVersion("0.6.23")!)
+        precondition(ReleaseVersion("2027.0101.1")! > ReleaseVersion("2026.1231.10")!)
+        precondition(ReleaseVersion("2027.0101.10")! > ReleaseVersion("2027.0101.9")!)
+        precondition(ReleaseVersion("2028.0229.1") != nil)
+        precondition(ReleaseVersion("2100.0229.1") == nil)
+        precondition(ReleaseVersion("2027.0101.01") == nil)
+        precondition(ReleaseVersion("2027.0101.1.1") == nil)
         print("Release page platform, prerelease/draft and exact digest checks passed")
     }
 }

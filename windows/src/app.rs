@@ -903,7 +903,12 @@ impl App {
         let Some(update) = &self.found else { return };
         self.is_ready = false;
         self.settings.tried = update.version.clone();
-        self.save();
+        // Persist the attempted version before leaving the current program. Without this,
+        // a failed upgrade would be silently retried on every replacement startup.
+        if write_json(&settings_file(), &self.settings).is_err() {
+            self.tell(About::Card, "无法保存更新状态，本次没有安装");
+            return;
+        }
         match updates::start_install() {
             Ok(()) => unsafe { PostQuitMessage(0) },
             Err(_) => self.tell(About::Card, "新版本装不上，QuotaGlass 所在的文件夹不能写入"),

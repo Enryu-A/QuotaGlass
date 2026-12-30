@@ -3,6 +3,7 @@
 # Then chooses 立即更新 in an old copy, which fetches the latest release from GitHub.
 set -euo pipefail
 cd "$(dirname "$0")/../.."
+python3 macos/tests/swap_transaction.py
 place=$(mktemp -d); app="$place/QuotaGlass.app"
 swiftc macos/ReleasePages.swift macos/tests/release_pages.swift -o "$place/release-pages"
 "$place/release-pages"

@@ -22,7 +22,7 @@ fn main() -> std::process::ExitCode {
             let Some((pid, path)) = result else { return 1.into() };
             let target = std::path::Path::new(path);
             if updates::apply(pid, target).is_err() {
-                updates::failed(target);
+                // The helper has already restored or kept the known original.
                 return 1.into();
             }
         }

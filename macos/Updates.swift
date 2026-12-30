@@ -35,6 +35,14 @@ final class Updates {
         set { defaults.set(newValue, forKey: "automaticallyInstallsUpdates") }
     }
 
+    /// On the older version after a rollback, the menu exposes a manual retry.
+    var hasRefusedNewerVersion: Bool {
+        guard let refused = defaults.string(forKey: "refusedUpdate"),
+              let failed = ReleaseVersion(refused),
+              let installed = ReleaseVersion(Self.installed) else { return false }
+        return failed > installed
+    }
+
     private struct Staged {
         let version: String
         let app: URL
@@ -49,8 +57,16 @@ final class Updates {
         let assets: [Asset]
         let draft: Bool
         let prerelease: Bool
-        /// Both systems share one release, tagged v1.2.3.
+        /// Both systems share the same public release tag, preserving date padding.
         var version: String { tag_name.hasPrefix("v") ? String(tag_name.dropFirst()) : "" }
+        var parsedVersion: ReleaseVersion? { ReleaseVersion(version) }
+        var verifiedAsset: Asset? {
+            let matching = assets.filter { $0.name == Updates.assetName }
+            guard matching.count == 1, let asset = matching.first, let digest = asset.digest,
+                  digest.range(of: #"^sha256:[a-fA-F0-9]{64}$"#, options: .regularExpression) != nil
+            else { return nil }
+            return asset
+        }
     }
 
     private struct Problem: LocalizedError {
@@ -72,7 +88,7 @@ final class Updates {
 
     /// `asked` comes from the menu: it answers, and installs right away.
     func check(asked: Bool = true) {
-        if asked, let staged { return swap(staged) }
+        if asked, !checking, let staged, staged.version == waiting { return swap(staged) }
         if asked, !askedMeanwhile { say("正在检查更新") }
         guard !checking else { return askedMeanwhile = askedMeanwhile || asked }
         askedMeanwhile = false
@@ -81,14 +97,15 @@ final class Updates {
         queue.async {
             var found: Release?, staged: Staged?, problem: String?
             do {
-                found = try Self.releases().filter {
-                    !$0.draft && !$0.prerelease
-                        && $0.assets.contains { $0.name == Self.assetName && $0.digest != nil }
-                        && $0.version.range(of: #"^[0-9]+\.[0-9]+\.[0-9]+$"#, options: .regularExpression) != nil
-                        && $0.version.compare(Self.installed, options: .numeric) == .orderedDescending
-                        // A version that did not start here is not tried again by itself.
-                        && (asked || $0.version != refused)
-                }.max { $0.version.compare($1.version, options: .numeric) == .orderedAscending }
+                guard let installed = ReleaseVersion(Self.installed) else { throw Problem("当前版本号无法识别，没有更新") }
+                let eligible = try Self.releases().compactMap { release -> (ReleaseVersion, Release)? in
+                    guard !release.draft, !release.prerelease, release.verifiedAsset != nil,
+                          let parsed = release.parsedVersion, parsed > installed,
+                          // A version that did not start here is not tried again by itself.
+                          asked || release.version != refused else { return nil }
+                    return (parsed, release)
+                }
+                found = eligible.max { $0.0 < $1.0 }?.1
                 if let found, asked || automatic {
                     if asked { DispatchQueue.main.async { self.say("正在下载 \(found.version)") } }
                     staged = try Self.download(found)
@@ -97,8 +114,17 @@ final class Updates {
             DispatchQueue.main.async {
                 self.checking = false
                 let isNew = self.waiting != found?.version
-                self.waiting = found?.version
-                self.staged = staged
+                // Keep the already verified archive until a new one is actually verified.
+                // A known different target cannot trigger an install of the old stage.
+                if problem == nil || found != nil { self.waiting = found?.version }
+                if let staged {
+                    if let old = self.staged, old.app != staged.app { Self.discard(old) }
+                    self.staged = staged
+                } else if problem == nil && found == nil {
+                    // A successful check no longer offers that release.
+                    if let old = self.staged { Self.discard(old) }
+                    self.staged = nil
+                }
                 // Ready, or look again: this look may have skipped a version that only a person may retry.
                 if self.askedMeanwhile, !asked { return staged.map(self.swap) ?? self.check() }
                 self.askedMeanwhile = false
@@ -111,7 +137,7 @@ final class Updates {
 
     /// Installs a downloaded version once nobody has touched the card for a minute.
     private func installIfResting() {
-        guard let staged, automaticallyInstalls, !isInUse() else { return restSince = nil }
+        guard !checking, let staged, staged.version == waiting, automaticallyInstalls, !isInUse() else { return restSince = nil }
         let since = restSince ?? Date()
         restSince = since
         if Date().timeIntervalSince(since) >= 60 { swap(staged) }
@@ -125,22 +151,32 @@ final class Updates {
     /// Leaves the rest to a small script, since the app cannot replace itself while it runs. The old version stays next to
     /// the new one until that has run for a few seconds. If it does not, the old one comes back and remembers why.
     private func swap(_ staged: Staged) {
-        self.staged = nil
         let script = """
         pid=$1 app=$2 new=$3 old=$4 alive=$5 version=$6
         while kill -0 "$pid" 2>/dev/null; do sleep 0.2; done
-        rm -rf "$old" "$alive"
-        mv "$app" "$old" || { open "$app"; exit; }
+        # Do not remove a previous recoverable copy when the current app is missing.
+        [ -d "$app" ] || exit 1
+        rm -rf "$old" "$alive" || { open "$app"; exit 1; }
+        mv "$app" "$old" || { open "$app"; exit 1; }
         mv "$new" "$app" && open "$app" && for _ in $(seq 40); do
-          [ -e "$alive" ] && { rm -rf "$old" "$alive"; exit; }
+          [ -e "$alive" ] && { rm -rf "$old" "$alive"; rmdir "$(dirname "$new")" 2>/dev/null; exit 0; }
           sleep 0.5
         done
         pkill -f "$app/Contents/MacOS/"
         sleep 0.5
-        rm -rf "$app"
-        mv "$old" "$app"
-        defaults write "$7" refusedUpdate "$version"
-        open "$app"
+        # Quarantine the failed candidate first; never discard the last known good copy.
+        if [ -e "$app" ]; then
+          mv "$app" "$new.failed" || exit 1
+        fi
+        if mv "$old" "$app"; then
+          defaults write "$7" refusedUpdate "$version"
+          rm -rf "$new.failed" "$alive"
+          rmdir "$(dirname "$new")" 2>/dev/null
+          open "$app"
+        else
+          # The previous app remains intact for recovery if the destination is unavailable.
+          exit 1
+        fi
         """
         let helper = Process()
         helper.executableURL = URL(fileURLWithPath: "/bin/sh")
@@ -151,6 +187,7 @@ final class Updates {
         helper.standardOutput = FileHandle.nullDevice
         helper.standardError = FileHandle.nullDevice
         do { try helper.run() } catch { return say("更新没有装上，稍后再试") }
+        self.staged = nil
         NSApp.terminate(nil)
     }
 
@@ -170,7 +207,7 @@ final class Updates {
         let pages = "https://github.com/\(repository)/releases"
         let address = String(decoding: try fetch("\(pages)/latest", reading: "%{url_effective}"), as: UTF8.self)
         guard let tag = address.components(separatedBy: "/tag/").last, tag != address,
-              tag.range(of: #"^v[0-9]+\.[0-9]+\.[0-9]+$"#, options: .regularExpression) != nil
+              tag.hasPrefix("v"), ReleaseVersion(String(tag.dropFirst())) != nil
         else { throw Problem("没有查到新版本，稍后再试") }
         func release(_ candidate: String) throws -> Release? {
             let page = String(decoding: try fetch("\(pages)/expanded_assets/\(candidate)"), as: UTF8.self)
@@ -216,7 +253,7 @@ final class Updates {
     }
 
     private static func download(_ release: Release) throws -> Staged {
-        guard let digest = release.assets.first(where: { $0.name == assetName })?.digest else { throw Problem("这个版本没有适用的安装包") }
+        guard let digest = release.verifiedAsset?.digest else { throw Problem("这个版本没有适用的安装包") }
         guard FileManager.default.isWritableFile(atPath: Bundle.main.bundleURL.deletingLastPathComponent().path) else {
             throw Problem("把 QuotaGlass 放进“应用程序”后才能更新")
         }
@@ -228,15 +265,28 @@ final class Updates {
         return try unpack(archive, version: release.version)
     }
 
+    private static func discard(_ staged: Staged) {
+        let directory = staged.app.deletingLastPathComponent()
+        // Only delete the exact private directory made by unpack, not an application path.
+        guard directory.deletingLastPathComponent().standardizedFileURL.path == folder.standardizedFileURL.path,
+              directory.lastPathComponent.hasPrefix("new-") else { return }
+        try? FileManager.default.removeItem(at: directory)
+    }
+
     private static func unpack(_ archive: URL, version: String) throws -> Staged {
-        let files = FileManager.default, place = folder.appendingPathComponent("new"), app = place.appendingPathComponent("QuotaGlass.app")
-        try? files.removeItem(at: place)
+        let files = FileManager.default, place = folder.appendingPathComponent("new-" + UUID().uuidString)
+        let app = place.appendingPathComponent("QuotaGlass.app")
         try files.createDirectory(at: place, withIntermediateDirectories: true)
-        _ = try run("/usr/bin/ditto", ["-x", "-k", archive.path, place.path])
-        guard let bundle = Bundle(url: app), bundle.bundleIdentifier == Bundle.main.bundleIdentifier,
-              bundle.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String == version
-        else { throw Problem("安装包不对，没有更新") }
-        _ = try run("/usr/bin/codesign", ["--verify", "--deep", "--strict", app.path])
-        return Staged(version: version, app: app)
+        do {
+            _ = try run("/usr/bin/ditto", ["-x", "-k", archive.path, place.path])
+            guard let bundle = Bundle(url: app), bundle.bundleIdentifier == Bundle.main.bundleIdentifier,
+                  bundle.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String == version
+            else { throw Problem("安装包不对，没有更新") }
+            _ = try run("/usr/bin/codesign", ["--verify", "--deep", "--strict", app.path])
+            return Staged(version: version, app: app)
+        } catch {
+            try? files.removeItem(at: place)
+            throw error
+        }
     }
 }
