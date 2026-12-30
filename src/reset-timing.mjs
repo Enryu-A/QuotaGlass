@@ -40,6 +40,8 @@ function clocks(text){
 }
 function hasBy(text){return /\b(by|before|no later than|end of (the )?day|eod)\b/i.test(text);}
 const approximate=text=>/\b(around|approximately|about|aim|sometime)\b/i.test(text);
+// A matching time can be the one being withdrawn, even while the feed still says scheduled.
+const deniesReset=text=>/\b(?:cancelled|canceled|(?:not|no|won t) reset)\b/i.test(text.replace(/[^a-z0-9]+/gi,' '));
 const otherClock=text=>/\b(?:\d{1,2}(?::\d{2})?\s*(?:am|pm)|\d{1,2}:\d{2})\b/i.test(text)||/\b(morning|afternoon|evening|night|noon|midnight|not|cancelled|canceled)\b|won.t/i.test(text);
 export function announcementEpoch(value,epochMs){
  if(typeof value==='string'&&!/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(?::\d{2}(?:\.\d+)?)?(?:Z|[+-]\d{2}:?\d{2})$/.test(value))return null;
@@ -57,7 +59,8 @@ export function scheduleTiming(id,next,last,latest,at,said,now){
   if(/\btoday\b/i.test(text))return today!=null&&day===today;
   return true;
  }));
- if(!explicitBy&&found.length>0)return {precision:'exact',estimateAt:null};
+ const denied=lines.some(deniesReset);
+ if(!denied&&!explicitBy&&found.length>0)return {precision:'exact',estimateAt:null};
  const saidDay=localDay(said), targetDay=saidDay==null?null:saidDay+1;
  const end=pacificAt(targetDay==null?null:targetDay+1,0);
  // Codex's "tomorrow" with an endpoint at the end of the Pacific day:
@@ -65,11 +68,11 @@ export function scheduleTiming(id,next,last,latest,at,said,now){
  // latest recent, same-account regular reset's explicitly stated PT clock.
  const dated=id==='codex'&& /\breset\b/i.test(words)&& /\btomorrow\b/i.test(words)&&end!=null&&Math.abs(at-end)<MINUTE;
  let estimateAt=null;
- if(dated&&/\breset(?: again)? tomorrow\b/i.test(words)&&!otherClock(words)&&latest?.type==='regular'&&latest.at<=said&&said-latest.at<3*DAY&&
+ if(!denied&&dated&&/\breset(?: again)? tomorrow\b/i.test(words)&&!otherClock(words)&&latest?.type==='regular'&&latest.at<=said&&said-latest.at<3*DAY&&
    latest.url!==(next?.source?.url??next?.tweet_url??next?.url)&&
    (next?.reset_type??next?.type)==='regular'&&['scheduled','announced','confirmed'].includes(next?.status)&&
    clocks(words).length===0){
-  const candidates=texts(last).filter(t=>!hasBy(t)&&!approximate(t)).flatMap(clocks).filter(c=>['pst','pdt','pt'].includes(c.zone));
+  const candidates=texts(last).filter(t=>!hasBy(t)&&!approximate(t)&&!deniesReset(t)).flatMap(clocks).filter(c=>['pst','pdt','pt'].includes(c.zone));
   if(candidates.length===1){
    const c=candidates[0], actual=localDay(latest.at);
    const old=pacificAt(actual,c.minute), guess=pacificAt(targetDay,c.minute);

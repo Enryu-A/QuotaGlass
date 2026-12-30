@@ -38,6 +38,14 @@ fn has_by(text:&str)->bool{
     word(&l,"by")||word(&l,"before")||word(&l,"eod")||l.contains("no later than")||l.contains("end of day")||l.contains("end of the day")
 }
 fn approximate(text:&str)->bool {["around","approximately","about","aim","sometime"].iter().any(|w|word(text,w))}
+// A matching time can be the one being withdrawn, even while the feed still says scheduled.
+fn denies_reset(text:&str)->bool {
+    let lower=text.to_ascii_lowercase();
+    let terms=words(&lower);
+    terms.iter().any(|t|matches!(*t,"cancelled"|"canceled")) ||
+        terms.windows(2).any(|w|w==["not","reset"]||w==["no","reset"]) ||
+        terms.windows(3).any(|w|w==["won","t","reset"])
+}
 fn date_only(text:&str)->bool {
     let lower=text.to_ascii_lowercase();
     let terms=words(&lower);
@@ -97,16 +105,17 @@ pub(crate) fn schedule_timing(id:&str,next:&Value,last:&Value,latest_at:Option<f
         if word(text,"today"){return today.is_some()&&day==today;}
         true
     }));
-    if !explicit_by&&proof{return ("exact",None);}
+    let denied=lines.iter().any(|text|denies_reset(text));
+    if !denied&&!explicit_by&&proof{return ("exact",None);}
     let target=local_day(said,"pt").map(|d|d+1);
     let end=target.and_then(|d|pacific_at(d+1,0));
     let dated=id=="codex"&&word(&words,"reset")&&word(&words,"tomorrow")&&end.is_some_and(|t|(at-t).abs()<MINUTE);
     let mut estimate=None;
-    if dated&&date_only(&words)&&latest_regular&&latest_at.is_some_and(|t|t<=said&&said-t<3.*DAY)&&
+    if !denied&&dated&&date_only(&words)&&latest_regular&&latest_at.is_some_and(|t|t<=said&&said-t<3.*DAY)&&
         latest_url!=[&next["source"]["url"],&next["tweet_url"],&next["url"]].into_iter().find_map(Value::as_str)&&
         (next["reset_type"]=="regular"||next["reset_type"].is_null()&&next["type"]=="regular")&&
         next["status"].as_str().is_some_and(|s|["scheduled","announced","confirmed"].contains(&s))&&clocks(&words).is_empty(){
-        let candidates:Vec<_>=texts(last).into_iter().filter(|t|!has_by(t)&&!approximate(t)).flat_map(clocks)
+        let candidates:Vec<_>=texts(last).into_iter().filter(|t|!has_by(t)&&!approximate(t)&&!denies_reset(t)).flat_map(clocks)
             .filter(|c|["pst","pdt","pt"].contains(&c.zone)).collect();
         if let [c]=candidates.as_slice(){
             let actual=latest_at.and_then(|t|local_day(t,"pt"));
