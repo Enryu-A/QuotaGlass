@@ -756,8 +756,8 @@ enum Metrics {
 /// around the ring or bends its marks.
 struct Festival {
     /// What hangs around the ring, and flies about when the card is shaken.
-    enum Charm { case bulb, lantern, glint, heart, coin, snow, mark, glyphs(String) }
-    enum Crown { case star, ears, moon }
+    enum Charm { case bulb, lantern, glint, heart, coin, snow, flower, tie, leaf, dumpling, egg, mark, glyphs(String) }
+    enum Crown { case star, ears, rabbit, bloom, hat, leaves, bowl, moon }
     enum Shape {
         case ring, heart, crescent, wave
         /// Every nth mark is longer.
@@ -781,7 +781,7 @@ struct Festival {
     static let playTime = 2.4
 
     static func on(_ date: Date, allFull: Bool) -> Festival? {
-        let day = Calendar(identifier: .gregorian).dateComponents([.month, .day, .hour], from: date)
+        let day = Calendar(identifier: .gregorian).dateComponents([.year, .month, .day, .hour, .weekday], from: date)
         let lunar = Calendar(identifier: .chinese)
         let moon = lunar.dateComponents([.month, .day], from: date)
         let tomorrow = lunar.dateComponents([.month, .day], from: date.addingTimeInterval(86400))
@@ -800,6 +800,7 @@ struct Festival {
             default: break
             }
         }
+        if let moving = moving(day) { return moving }
         switch (day.month, day.day) {
         case (1, 1): return Festival(name: "元旦", palette: [0xFFD96B, 0xFFFFFF], hangs: .glint, shaken: .glint)
         case (2, 14): return Festival(name: "情人节", palette: [0xFF4D7D, 0xFF9DB8], shape: .heart, shaken: .heart)
@@ -827,6 +828,32 @@ struct Festival {
         }
         if (2..<5).contains(day.hour ?? 12) { return Festival(name: "深夜", palette: [0xC4CCFF, 0xFFFFFF], crown: .moon, shaken: .glint) }
         return nil
+    }
+
+    /// Days that fall on another date each year.
+    private static func moving(_ today: DateComponents) -> Festival? {
+        guard let year = today.year, let month = today.month, let day = today.day, let weekday = today.weekday else { return nil }
+        // Sunday is 1. In Beijing, whatever the time zone here; holds for this century.
+        let y = year - 2000, solstice = (y * 2422 + 219_400) / 10_000 - y / 4
+        switch (month, weekday, (day - 1) / 7) {
+        case (5, 1, 1): return Festival(name: "母亲节", palette: [0xFF7F9C, 0xFFB3C7], hangs: .flower, crown: .bloom, shaken: .flower)
+        case (6, 1, 2): return Festival(name: "父亲节", palette: [0x5AA9FF, 0xFFC95A], hangs: .tie, crown: .hat, shaken: .tie)
+        case (11, 5, 3): return Festival(name: "感恩节", palette: [0xFF8A3D, 0xE8A24A, 0xF0643C, 0xE8A24A], hangs: .leaf, crown: .leaves, shaken: .leaf)
+        case (12, _, _) where (2026..<2100).contains(year) && day == solstice:
+            return Festival(name: "冬至", palette: [0xFFF4E0, 0xFFB9C9, 0xFFE6BD, 0xFFFFFF], hangs: .dumpling, crown: .bowl, shaken: .dumpling)
+        case (3...4, 1, _) where month * 100 + day == easter(year):
+            return Festival(name: "复活节", palette: [0xFFB3D1, 0xFFE58A, 0xA8E6B0, 0xA9D4FF], hangs: .egg, crown: .rabbit, shaken: .egg)
+        default: return nil
+        }
+    }
+
+    /// Easter Sunday of the western churches, as month and day.
+    private static func easter(_ year: Int) -> Int {
+        let a = year % 19, b = year / 100, c = year % 100
+        let h = (19 * a + b - b / 4 - (b - (b + 8) / 25 + 1) / 3 + 15) % 30
+        let l = (32 + 2 * (b % 4) + 2 * (c / 4) - h - c % 4) % 7
+        let n = h + l - 7 * ((a + 11 * h + 22 * l) / 451) + 114
+        return n / 31 * 100 + n % 31 + 1
     }
 
     /// An ordinary day.

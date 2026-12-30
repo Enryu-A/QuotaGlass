@@ -38,6 +38,11 @@ pub enum Charm {
     Heart,
     Coin,
     Snow,
+    Flower,
+    Tie,
+    Leaf,
+    Dumpling,
+    Egg,
     #[default]
     Mark,
     Glyphs(&'static [u8]),
@@ -47,6 +52,11 @@ pub enum Charm {
 pub enum Crown {
     Star,
     Ears,
+    Rabbit,
+    Bloom,
+    Hat,
+    Leaves,
+    Bowl,
     Moon,
 }
 
@@ -105,6 +115,33 @@ fn date(day: i64) -> (i64, u16) {
     (year, (month * 100 + day) as u16)
 }
 
+/// Easter Sunday of the western churches, as month and day.
+fn easter(year: i64) -> u16 {
+    let (a, b, c) = (year % 19, year / 100, year % 100);
+    let h = (19 * a + b - b / 4 - (b - (b + 8) / 25 + 1) / 3 + 15) % 30;
+    let l = (32 + 2 * (b % 4) + 2 * (c / 4) - h - c % 4) % 7;
+    let n = h + l - 7 * ((a + 11 * h + 22 * l) / 451) + 114;
+    (n / 31 * 100 + n % 31 + 1) as u16
+}
+
+/// Days that fall on another date each year.
+fn moving(day: i64) -> Option<&'static str> {
+    let (year, date) = date(day);
+    // Sunday is 0. Day 0 was a Thursday.
+    let (weekday, week) = ((day + 4).rem_euclid(7), (date % 100 - 1) / 7);
+    // In Beijing, whatever the time zone here. Holds for this century.
+    let y = year - 2000;
+    let solstice = 1200 + ((y * 2422 + 219_400) / 10_000 - y / 4);
+    match (date / 100, weekday, week) {
+        (5, 0, 1) => Some("母亲节"),
+        (6, 0, 2) => Some("父亲节"),
+        (11, 4, 3) => Some("感恩节"),
+        (12, ..) if (2026..2100).contains(&year) && i64::from(date) == solstice => Some("冬至"),
+        (3 | 4, 0, _) if date == easter(year) => Some("复活节"),
+        _ => None,
+    }
+}
+
 fn lunar(day: i64) -> Option<usize> {
     let (year, date) = date(day);
     LUNAR.get(usize::try_from(year - 2026).ok()?)?.iter().position(|d| *d == date)
@@ -128,6 +165,15 @@ pub fn on(now: Local, all_full: bool) -> Option<Festival> {
             3 => dress("七夕", &[0xFF7AB8, 0xC89BFF], Shape::Heart, Charm::Heart),
             4 => Festival { crown: Some(Crown::Moon), ..dress("中秋", &[0xFFE08A, 0xFFF1C2], Crescent, Glint) },
             _ => dress("重阳", &[0xFFB52E, 0xFFDD66], Rays(2), Coin),
+        });
+    }
+    if let Some(name) = moving(now.day) {
+        return Some(match name {
+            "母亲节" => Festival { crown: Some(Crown::Bloom), ..hung(name, &[0xFF7F9C, 0xFFB3C7], Flower) },
+            "父亲节" => Festival { crown: Some(Crown::Hat), ..hung(name, &[0x5AA9FF, 0xFFC95A], Tie) },
+            "感恩节" => Festival { crown: Some(Crown::Leaves), ..hung(name, &[0xFF8A3D, 0xE8A24A, 0xF0643C, 0xE8A24A], Leaf) },
+            "冬至" => Festival { crown: Some(Crown::Bowl), ..hung(name, &[0xFFF4E0, 0xFFB9C9, 0xFFE6BD, 0xFFFFFF], Dumpling) },
+            _ => Festival { crown: Some(Crown::Rabbit), ..hung(name, &[0xFFB3D1, 0xFFE58A, 0xA8E6B0, 0xA9D4FF], Egg) },
         });
     }
     Some(match date(now.day).1 {
@@ -272,6 +318,30 @@ mod tests {
         assert_eq!(name(2026, 11, 3, 3), "深夜");
         assert_eq!(name(2026, 11, 3, 12), "");
         assert_eq!(name(2090, 1, 1, 12), "元旦");
+    }
+
+    #[test]
+    fn moving_days() {
+        for (year, dates) in [
+            (2026, [(5, 10), (6, 21), (11, 26), (12, 22), (4, 5)]),
+            (2027, [(5, 9), (6, 20), (11, 25), (12, 22), (3, 28)]),
+            (2028, [(5, 14), (6, 18), (11, 23), (12, 21), (4, 16)]),
+            (2029, [(5, 13), (6, 17), (11, 22), (12, 21), (4, 1)]),
+            (2032, [(5, 9), (6, 20), (11, 25), (12, 21), (3, 28)]),
+        ] {
+            for ((month, day), wanted) in dates.into_iter().zip(["母亲节", "父亲节", "感恩节", "冬至", "复活节"]) {
+                assert_eq!(name(year, month, day, 12), wanted, "{year}-{month}-{day}");
+            }
+            let days = days_from_civil(year, 1, 1)..days_from_civil(year + 1, 1, 1);
+            assert_eq!(days.filter(|d| moving(*d).is_some()).count(), 5, "{year}");
+        }
+        for (year, month, day) in [(2035, 12, 22), (2036, 12, 21), (2042, 12, 22), (2044, 12, 21), (2045, 12, 21)] {
+            assert_eq!(name(year, month, day, 12), "冬至");
+        }
+        for (month, day) in [(3, 17), (4, 13), (10, 29), (11, 2)] {
+            assert_eq!(name(2027, month, day, 12), "");
+        }
+        assert_eq!(name(2027, 4, 1, 12), "愚人节");
     }
 
     #[test]
