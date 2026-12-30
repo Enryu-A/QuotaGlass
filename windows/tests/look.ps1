@@ -1,10 +1,12 @@
 ﻿# Runs the real program on a real desktop: takes pictures and reads its memory. Used by the Windows workflow.
-param([string]$Program, [string]$Scenarios, [string]$Out)
+# The workflow runs its parts on machines of their own, all at once.
+param([string]$Program, [string]$Scenarios, [string]$Out, [ValidateSet('all', 'start', 'hand', 'screens', 'updates', 'pictures')] [string]$Part = 'all')
 $ErrorActionPreference = 'Stop'
 $env:QUOTAGLASS_DATA_DIR = Join-Path $env:TEMP ('quotaglass-' + [guid]::NewGuid())
 New-Item -ItemType Directory -Force $Out | Out-Null
 Add-Type -AssemblyName System.Windows.Forms, System.Drawing
 
+function Runs($name) { $Part -in 'all', $name }
 function Picture($name) {
     $area = [System.Windows.Forms.Screen]::PrimaryScreen.Bounds
     $image = New-Object System.Drawing.Bitmap $area.Width, $area.Height
@@ -42,6 +44,7 @@ Add-Type -Namespace Look -Name User -MemberDefinition '[DllImport("user32.dll")]
 
 function Stop($process) { Stop-Process $process; $process.WaitForExit() }
 
+if (Runs 'start') {
 # Live: the first time, the card is on the desktop by itself.
 $live = Start-Process $Program -PassThru
 Start-Sleep 4; Picture 'first-run'; Memory $live 'first run'
@@ -112,7 +115,11 @@ if ("$first, $second, $third" -ne '98 live, 90 live, 90 live') {
 }
 $env:USERPROFILE, $env:QUOTAGLASS_DATA_DIR = $kept
 
+}
 # ---- The card on the desktop ----
+
+# A real announcement would open a capsule in the middle of all this.
+$env:QUOTAGLASS_DISABLE_RESET_FEED = '1'
 
 function Frames {
     $all = @(); $next = [IntPtr]::Zero
@@ -162,6 +169,8 @@ function MenuClick($m, $x, $y) {
     [void][Look.User]::SetCursorPos(($m.Left + [Math]::Round($x * $dpi)), ($m.Top + [Math]::Round($y * $dpi)))
     Start-Sleep -Milliseconds 80; Press; Release; Start-Sleep -Milliseconds 400
 }
+# Unlike "Show desktop", which would put the card away with the rest until another program starts.
+function ClearDesktop { (New-Object -ComObject Shell.Application).MinimizeAll(); Start-Sleep 2 }
 function ShowDesktop { [Look.User]::keybd_event(0x5B, 0, 0, [IntPtr]::Zero); Key 0x44; [Look.User]::keybd_event(0x5B, 0, 2, [IntPtr]::Zero); Start-Sleep 2 }
 function Click($x, $y) { Point $x $y; Press; Release; Start-Sleep 1 }
 function Settings($json) { Set-Content (Join-Path $env:QUOTAGLASS_DATA_DIR 'settings.json') $json }
@@ -195,6 +204,13 @@ foreach ($paper in $bright, $white, $dark, $grey) {
 }
 function Wallpaper($file) { [void][Look.User]::SystemParametersInfoW(20, 0, $file, 3); Start-Sleep 2 }
 
+# The runner itself sometimes shows a message about its paging file, right where the card is taken hold of below.
+function CloseMessage {
+    $message = [Look.User]::FindWindowEx([IntPtr]::Zero, [IntPtr]::Zero, '#32770', 'System Properties')
+    if ($message -ne [IntPtr]::Zero) { 'Closing the message about the paging file'; [void][Look.User]::SendMessageW($message, 0x0010, [IntPtr]::Zero, [IntPtr]::Zero); Start-Sleep 1 }
+}
+
+if (Runs 'start') {
 # As it comes: large enough to read, in the upper right corner, and there after "Show desktop".
 Wallpaper $bright
 Settings '{"opened":true,"showAll":true}'
@@ -256,9 +272,7 @@ foreach ($paper in $white, $dark, $grey) {
     Wallpaper $paper; Start-Sleep 1; Picture $name; Click 262 82; Picture "$name, detail"; Click 262 82
 }
 Wallpaper $bright
-# The runner itself sometimes shows a message about its paging file, right where the card is taken hold of below.
-$message = [Look.User]::FindWindowEx([IntPtr]::Zero, [IntPtr]::Zero, '#32770', 'System Properties')
-if ($message -ne [IntPtr]::Zero) { 'Closing the message about the paging file'; [void][Look.User]::SendMessageW($message, 0x0010, [IntPtr]::Zero, [IntPtr]::Zero); Start-Sleep 1 }
+CloseMessage
 $other = Start-Process charmap -PassThru; Start-Sleep 4; Same 'below a program' (IsAbove) $false; Picture 'behind a program'
 
 # Carried, it is above every program and follows the hand exactly. Only matching edge guides show; once there it is below again.
@@ -288,7 +302,10 @@ Drag 177 20 (177 + 200) 20; Release; Landed 'back from beyond the edge' "$right 
 Drag 177 20 100 -100; Key 0x1B; Release; Landed 'back where it came from' "$right $low 16 16"
 Stop $other; Stop $p
 
+}
+if (Runs 'hand') {
 # Everything from here is in points from the card's corner, at the standard size.
+Wallpaper $bright; CloseMessage; ClearDesktop
 $corner = 300, 60
 Settings '{"pinned":[300,60],"inFront":true,"opened":true,"showAll":true,"zoom":1}'
 $p = Start-Process $Program -PassThru
@@ -405,6 +422,7 @@ $line; Add-Content (Join-Path $Out 'memory.txt') $line
 Get-Content (Join-Path $env:QUOTAGLASS_DATA_DIR 'settings.json') | Tee-Object (Join-Path $Out 'settings.json')
 Memory $p 'card alone'; Start-Sleep 5; Stop $p
 
+}
 # ---- Other resolutions and scales ----
 
 Add-Type -TypeDefinition @'
@@ -454,6 +472,7 @@ function Away($right, $bottom) {
 }
 $start = [System.Windows.Forms.SystemInformation]::PrimaryMonitorSize
 Note "display modes: $([Display]::Modes())"
+if (Runs 'screens') {
 foreach ($spot in @{ name = 'upper right'; fromRight = $true; growsUp = $false }, @{ name = 'lower right'; fromRight = $true; growsUp = $true }, @{ name = 'lower left'; fromRight = $false; growsUp = $true }) {
     # A screen that is not there, as after unplugging it: the card comes to the main one.
     Settings (@{ opened = $true; showAll = $true; inFront = $true; place = @{ screen = '\\.\DISPLAY99'; x = 40; y = 24; fromRight = $spot.fromRight; growsUp = $spot.growsUp } } | ConvertTo-Json)
@@ -479,8 +498,10 @@ foreach ($spot in @{ name = 'upper right'; fromRight = $true; growsUp = $false }
     Stop $p
 }
 
+}
 # ---- Updates ----
 
+if (Runs 'updates') {
 $home2 = Join-Path $env:TEMP ('installed-' + [guid]::NewGuid()); New-Item -ItemType Directory $home2 | Out-Null
 $installed = Join-Path $home2 'QuotaGlass.exe'
 function Hash($file) { (Get-FileHash $file).Hash.ToLower() }
@@ -572,6 +593,10 @@ if (!$swap.WaitForExit(20000)) { throw 'The update did not end by itself' }; Sto
     $env:QUOTAGLASS_VERSION = $null; $env:QUOTAGLASS_WITHOUT_API = $null
 }
 
+}
+if (Runs 'pictures') {
+# The machine's own console would lie on the card.
+Wallpaper $bright; CloseMessage; ClearDesktop
 function Scenario($name) { '"' + (Join-Path (Resolve-Path $Scenarios) "$name.json") + '"' }
 foreach ($name in '展开明细', '快用完了') {
     $p = Start-Process $Program -ArgumentList '--state', (Scenario $name) -PassThru
@@ -661,3 +686,4 @@ foreach ($mood in 'warm', 'deep') {
     Stop $p
 }
 [void][Display]::Set($start.Width, $start.Height)
+}
